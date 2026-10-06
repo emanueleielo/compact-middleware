@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from compact_middleware.config import MicrocompactConfig
 from compact_middleware.microcompact import (

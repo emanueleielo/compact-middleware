@@ -13,9 +13,8 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
 
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 
 from compact_middleware.config import MicrocompactConfig
 from compact_middleware.state import MicrocompactEvent
@@ -170,12 +169,16 @@ def microcompact_messages(
     result: list[AnyMessage] = []
 
     for msg in messages:
-        if isinstance(msg, ToolMessage) and msg.tool_call_id in clear_set:
-            if isinstance(msg.content, str) and msg.content != config.cleared_message:
-                tokens_saved += rough_token_count(msg.content)
-                cleared_ids.append(msg.tool_call_id)
-                msg = msg.model_copy()
-                msg.content = config.cleared_message
+        if (
+            isinstance(msg, ToolMessage)
+            and msg.tool_call_id in clear_set
+            and isinstance(msg.content, str)
+            and msg.content != config.cleared_message
+        ):
+            tokens_saved += rough_token_count(msg.content)
+            cleared_ids.append(msg.tool_call_id)
+            msg = msg.model_copy()
+            msg.content = config.cleared_message
         result.append(msg)
 
     if tokens_saved == 0:

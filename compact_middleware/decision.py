@@ -28,8 +28,8 @@ from langchain_core.tools import BaseTool
 from compact_middleware.collapse import collapse_messages
 from compact_middleware.config import CompactionConfig, ContextSize
 from compact_middleware.microcompact import microcompact_messages
-from compact_middleware.state import CollapseEvent, CompactionEvent, MicrocompactEvent
-from compact_middleware.tokens import estimate_tokens, token_count_with_estimation
+from compact_middleware.state import CollapseEvent, MicrocompactEvent
+from compact_middleware.tokens import token_count_with_estimation
 from compact_middleware.truncation import truncate_args
 
 logger = logging.getLogger(__name__)

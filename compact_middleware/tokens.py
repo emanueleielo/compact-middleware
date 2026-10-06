@@ -27,8 +27,6 @@ from typing import Any
 from langchain_core.messages import (
     AIMessage,
     AnyMessage,
-    HumanMessage,
-    SystemMessage,
     ToolMessage,
 )
 
@@ -324,7 +322,7 @@ def enforce_message_budget(
     turn_chars = 0
     turn_start = -1
 
-    for i, msg in enumerate(messages):
+    for msg in messages:
         if isinstance(msg, ToolMessage) and isinstance(msg.content, str):
             # Per-tool budget
             truncated, was_truncated = enforce_tool_result_budget(
@@ -346,7 +344,7 @@ def enforce_message_budget(
                 allowed = max(0, len(msg.content) - overflow)
                 if allowed < len(msg.content):
                     msg = msg.model_copy() if not was_truncated else msg
-                    msg.content = msg.content[:allowed] + f"\n\n... [aggregate budget exceeded] ..."
+                    msg.content = msg.content[:allowed] + "\n\n... [aggregate budget exceeded] ..."
                     turn_chars = per_message_chars
         else:
             # Reset turn tracking on non-ToolMessage

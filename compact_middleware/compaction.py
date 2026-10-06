@@ -11,12 +11,11 @@ from the final summary via ``format_compact_summary()``.
 from __future__ import annotations
 
 import logging
-import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 
-from compact_middleware.config import CompactionConfig, ContextSize
+from compact_middleware.config import CompactionConfig
 from compact_middleware.prompts import (
     format_compact_summary,
     get_compact_prompt,

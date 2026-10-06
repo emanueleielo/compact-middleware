@@ -5,12 +5,10 @@ from datetime import UTC, datetime, timedelta
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from compact_middleware.config import (
-    CollapseConfig,
     CompactionConfig,
     MicrocompactConfig,
 )
 from compact_middleware.decision import (
-    CompactionLevel,
     evaluate,
     should_trigger,
     strip_images,

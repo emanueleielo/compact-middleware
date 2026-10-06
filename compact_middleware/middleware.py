@@ -21,9 +21,9 @@ import logging
 import threading
 import uuid
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from langchain.agents.middleware.types import AgentMiddleware, AgentState
 from langchain.tools import ToolRuntime
@@ -37,10 +37,8 @@ except ImportError:
 
 
 from langchain_core.messages import (
-    AIMessage,
     AnyMessage,
     HumanMessage,
-    SystemMessage,
     ToolMessage,
     get_buffer_string,
 )
@@ -71,13 +69,12 @@ from compact_middleware.tokens import estimate_tokens, token_count_with_estimati
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from deepagents.backends.protocol import BACKEND_TYPES, BackendProtocol
     from langchain.agents.middleware.types import ModelRequest, ModelResponse
     from langchain.chat_models import BaseChatModel
     from langchain_core.runnables.config import RunnableConfig
     from langchain_core.tools import BaseTool
     from langgraph.runtime import Runtime
-
-    from deepagents.backends.protocol import BACKEND_TYPES, BackendProtocol
 
 logger = logging.getLogger(__name__)
 
@@ -800,9 +797,8 @@ class CompactionToolMiddleware(AgentMiddleware):
             elif kind == "fraction" and max_input is not None:
                 if total_tokens >= int(max_input * value * 0.5):
                     return True
-            elif kind == "messages":
-                if len(messages) >= int(value * 0.5):
-                    return True
+            elif kind == "messages" and len(messages) >= int(value * 0.5):
+                return True
         return False
 
     @staticmethod

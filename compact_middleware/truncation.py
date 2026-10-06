@@ -13,7 +13,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, AnyMessage, SystemMessage
 from langchain_core.tools import BaseTool
 
-from compact_middleware.config import CompactionConfig, ContextSize, TruncateArgsConfig
+from compact_middleware.config import ContextSize, TruncateArgsConfig
 from compact_middleware.tokens import token_count_with_estimation
 
 logger = logging.getLogger(__name__)
@@ -42,9 +42,8 @@ def _truncate_tool_call(
     """
     # In original DeepAgents, only write_file and edit_file are truncated.
     # We extend this to all tools when truncate_all_tools is True.
-    if not truncate_all_tools:
-        if tool_call.get("name") not in ("write_file", "edit_file"):
-            return tool_call, False
+    if not truncate_all_tools and tool_call.get("name") not in ("write_file", "edit_file"):
+        return tool_call, False
 
     args = tool_call.get("args", {})
     truncated_args = {}
