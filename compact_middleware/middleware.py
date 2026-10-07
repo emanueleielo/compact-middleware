@@ -23,7 +23,7 @@ import uuid
 import warnings
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from langchain.agents.middleware.types import AgentMiddleware, AgentState
 from langchain.tools import ToolRuntime
@@ -39,6 +39,7 @@ except ImportError:
 from langchain_core.messages import (
     AnyMessage,
     HumanMessage,
+    SystemMessage,
     ToolMessage,
     get_buffer_string,
 )
@@ -77,6 +78,34 @@ if TYPE_CHECKING:
     from langgraph.runtime import Runtime
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_model(model: str) -> BaseChatModel:
+    """Resolve a ``"provider:model"`` string to a chat model.
+
+    Uses DeepAgents' resolver when the optional ``deepagents`` extra is
+    installed (so model strings behave exactly as in ``create_deep_agent``),
+    and LangChain's ``init_chat_model`` otherwise.
+    """
+    try:
+        from deepagents._models import resolve_model
+    except ImportError:
+        from langchain.chat_models import init_chat_model
+
+        return init_chat_model(model)
+    return resolve_model(model)
+
+
+def _append_to_system_message(
+    system_message: SystemMessage | None,
+    text: str,
+) -> SystemMessage:
+    """Return a new system message with ``text`` appended as a text block."""
+    blocks: list[Any] = list(system_message.content_blocks) if system_message else []
+    if blocks:
+        text = f"\n\n{text}"
+    blocks.append({"type": "text", "text": text})
+    return SystemMessage(content_blocks=blocks)
 
 
 # ---------------------------------------------------------------------------
@@ -157,9 +186,7 @@ class CompactionMiddleware(AgentMiddleware):
         config: CompactionConfig | None = None,
     ) -> None:
         if isinstance(model, str):
-            from deepagents._models import resolve_model
-
-            model = resolve_model(model)
+            model = _resolve_model(model)
 
         self._model: BaseChatModel = model
         self._backend = backend
@@ -962,9 +989,7 @@ class CompactionToolMiddleware(AgentMiddleware):
         handler: Callable[[ModelRequest], ModelResponse],
     ) -> ModelResponse:
         """Inject compact-tool usage nudge into system prompt."""
-        from deepagents.middleware._utils import append_to_system_message
-
-        new_sys = append_to_system_message(
+        new_sys = _append_to_system_message(
             request.system_message, COMPACTION_SYSTEM_PROMPT
         )
         return handler(request.override(system_message=new_sys))
@@ -974,9 +999,7 @@ class CompactionToolMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        from deepagents.middleware._utils import append_to_system_message
-
-        new_sys = append_to_system_message(
+        new_sys = _append_to_system_message(
             request.system_message, COMPACTION_SYSTEM_PROMPT
         )
         return await handler(request.override(system_message=new_sys))
@@ -1012,9 +1035,7 @@ def create_compaction_tool_middleware(
         agent = create_deep_agent(middleware=[tool_mw._compaction, tool_mw])
     """
     if isinstance(model, str):
-        from deepagents._models import resolve_model
-
-        model = resolve_model(model)
+        model = _resolve_model(model)
 
     compaction = create_compaction_middleware(model, backend, config)
     return CompactionToolMiddleware(compaction)
