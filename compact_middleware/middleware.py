@@ -17,6 +17,7 @@ the model.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import threading
 import uuid
@@ -193,6 +194,13 @@ class CompactionMiddleware(AgentMiddleware):
 
         if config is None:
             config = compute_compaction_defaults(model)
+        elif config.trigger is None:
+            # ``trigger=None`` means "model-aware default" (see CompactionConfig).
+            # Without this, any custom config that only tweaks a sub-config
+            # silently disabled automatic compaction altogether.
+            config = dataclasses.replace(
+                config, trigger=compute_compaction_defaults(model).trigger
+            )
         self._config = config
 
         self._max_input_tokens = get_max_input_tokens(
