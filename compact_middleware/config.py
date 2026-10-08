@@ -20,6 +20,29 @@ if TYPE_CHECKING:
 # ("tokens", 170_000) | ("messages", 20) | ("fraction", 0.85)
 ContextSize = tuple[str, int | float]
 
+_CONTEXT_SIZE_KINDS = ("tokens", "messages", "fraction")
+
+
+def validate_context_size(name: str, spec: object, *, allow_zero: bool) -> None:
+    """Validate a ``ContextSize`` tuple, raising ``ValueError`` if malformed.
+
+    Unknown kinds and out-of-range values used to be ignored silently (an
+    unknown trigger kind simply never fired), which made typos such as
+    ``("fractions", 0.8)`` or ``("fraction", 80)`` hard to notice.
+    """
+    if not isinstance(spec, tuple) or len(spec) != 2:
+        raise ValueError(f"{name} must be a (kind, value) tuple, got {spec!r}")
+    kind, value = spec
+    if kind not in _CONTEXT_SIZE_KINDS:
+        raise ValueError(f"{name} kind must be one of {_CONTEXT_SIZE_KINDS}, got {kind!r}")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} value must be a number, got {value!r}")
+    if kind == "fraction":
+        if not 0 < value <= 1:
+            raise ValueError(f"{name} fraction must be in (0, 1], got {value!r}")
+    elif value < 0 or (value == 0 and not allow_zero):
+        raise ValueError(f"{name} {kind} must be {'>= 0' if allow_zero else '> 0'}, got {value!r}")
+
 
 @dataclass
 class TokenBudgetConfig:
@@ -128,6 +151,13 @@ class TruncateArgsConfig:
     truncate_all_tools: bool = True
     """If True, truncate args for ALL tools (not just write_file/edit_file)."""
 
+    def __post_init__(self) -> None:
+        if self.trigger is not None:
+            validate_context_size("truncate_args.trigger", self.trigger, allow_zero=False)
+        validate_context_size("truncate_args.keep", self.keep, allow_zero=True)
+        if self.max_length < 1:
+            raise ValueError(f"truncate_args.max_length must be >= 1, got {self.max_length!r}")
+
 
 @dataclass
 class CompactionConfig:
@@ -178,6 +208,19 @@ class CompactionConfig:
     # --- Backend ---
     history_path_prefix: str = "/conversation_history"
     """Path prefix for storing conversation history on the backend."""
+
+    def __post_init__(self) -> None:
+        if self.trigger is not None:
+            triggers = self.trigger if isinstance(self.trigger, list) else [self.trigger]
+            if not triggers:
+                raise ValueError("trigger list must not be empty (use None for defaults)")
+            for t in triggers:
+                validate_context_size("trigger", t, allow_zero=False)
+        validate_context_size("keep", self.keep, allow_zero=True)
+        if self.max_consecutive_failures < 0:
+            raise ValueError("max_consecutive_failures must be >= 0")
+        if self.ptl_max_retries < 0:
+            raise ValueError("ptl_max_retries must be >= 0")
 
 
 def compute_compaction_defaults(model: BaseChatModel) -> CompactionConfig:
