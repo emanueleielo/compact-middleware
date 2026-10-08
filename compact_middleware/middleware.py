@@ -38,6 +38,7 @@ except ImportError:
 
 
 from langchain_core.messages import (
+    AIMessage,
     AnyMessage,
     HumanMessage,
     SystemMessage,
@@ -431,6 +432,37 @@ class CompactionMiddleware(AgentMiddleware):
     # --- Cutoff determination ---
 
     def _determine_cutoff_index(self, messages: list[AnyMessage]) -> int:
+        cutoff = self._raw_cutoff_index(messages)
+        return self._adjust_cutoff_for_tool_pairs(messages, cutoff)
+
+    @staticmethod
+    def _adjust_cutoff_for_tool_pairs(messages: list[AnyMessage], cutoff: int) -> int:
+        """Move ``cutoff`` so it never separates a tool call from its results.
+
+        If the preserved tail would start with ``ToolMessage`` objects, the
+        ``AIMessage`` that issued those calls would be summarized away. The
+        model would then receive orphaned tool results, and the summarizer a
+        dangling tool call -- both are rejected by the Anthropic and OpenAI
+        APIs. Prefer keeping the whole exchange; if that would keep
+        everything, summarize the whole exchange instead.
+        """
+        if cutoff <= 0 or cutoff >= len(messages):
+            return cutoff
+        if not isinstance(messages[cutoff], ToolMessage):
+            return cutoff
+
+        start = cutoff
+        while start > 0 and isinstance(messages[start], ToolMessage):
+            start -= 1
+        if start > 0 and isinstance(messages[start], AIMessage) and messages[start].tool_calls:
+            return start
+
+        end = cutoff
+        while end < len(messages) and isinstance(messages[end], ToolMessage):
+            end += 1
+        return end
+
+    def _raw_cutoff_index(self, messages: list[AnyMessage]) -> int:
         keep_type, keep_value = self._config.keep
 
         if keep_type == "messages":

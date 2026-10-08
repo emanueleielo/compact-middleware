@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from langchain_core.messages import SystemMessage
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import tool
 
 from compact_middleware import CompactionConfig, CompactionMiddleware
-from compact_middleware.config import MicrocompactConfig
+from compact_middleware.config import CollapseConfig, MicrocompactConfig
 from compact_middleware.middleware import COMPACTION_SYSTEM_PROMPT, _append_to_system_message
 
 from .fakes import MemoryBackend, ScriptedModel
@@ -45,3 +47,104 @@ def test_explicit_trigger_is_kept() -> None:
     cfg = CompactionConfig(trigger=("messages", 42))
     mw = CompactionMiddleware(model=ScriptedModel(), backend=MemoryBackend(), config=cfg)
     assert mw.config.trigger == ("messages", 42)
+
+
+# ---------------------------------------------------------------------------
+# End-to-end helpers
+# ---------------------------------------------------------------------------
+
+
+@tool
+def read_file(file_path: str) -> str:
+    """Read a file."""
+    return f"CONTENT OF {file_path}"
+
+
+@tool
+def execute(cmd: str) -> str:
+    """Run a command."""
+    return f"ran {cmd}"
+
+
+def _read(i: int) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "read_file", "args": {"file_path": f"/f{i}"}, "id": f"r{i}"}],
+    )
+
+
+def _exec_pair(i: int) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "execute", "args": {"cmd": "a"}, "id": f"e{i}a"},
+            {"name": "execute", "args": {"cmd": "b"}, "id": f"e{i}b"},
+        ],
+    )
+
+
+def _orphans(messages: list[BaseMessage]) -> list[str]:
+    """Tool results without a preceding call, and calls without results."""
+    issued: set[str] = set()
+    answered: set[str] = set()
+    problems = []
+    for m in messages:
+        if isinstance(m, AIMessage):
+            issued |= {tc["id"] for tc in m.tool_calls}
+        elif isinstance(m, ToolMessage):
+            answered.add(m.tool_call_id)
+            if m.tool_call_id not in issued:
+                problems.append(f"orphan result {m.tool_call_id}")
+    return problems
+
+
+def _run_agent(
+    script: list[AIMessage],
+    config: CompactionConfig,
+    backend: MemoryBackend | None = None,
+    thread_id: str | None = "t1",
+) -> tuple[CompactionMiddleware, ScriptedModel, ScriptedModel, dict]:
+    summarizer = ScriptedModel(calls=[], script=[])
+    agent_model = ScriptedModel(calls=[], script=list(script))
+    mw = CompactionMiddleware(model=summarizer, backend=backend or MemoryBackend(), config=config)
+    agent = create_agent(model=agent_model, tools=[read_file, execute], middleware=[mw])
+    run_config = {"configurable": {"thread_id": thread_id}} if thread_id else {}
+    result = agent.invoke({"messages": [HumanMessage("go")]}, run_config)
+    return mw, agent_model, summarizer, result
+
+
+# ---------------------------------------------------------------------------
+# Cutoff must respect tool-call / tool-result pairing
+# ---------------------------------------------------------------------------
+
+
+def test_compaction_never_orphans_tool_results() -> None:
+    script = [_read(i) for i in range(4)] + [_exec_pair(i) for i in range(4)]
+    script.append(AIMessage(content="done"))
+    cfg = CompactionConfig(
+        trigger=("messages", 12), keep=("messages", 4), collapse=CollapseConfig(enabled=False)
+    )
+    _, agent_model, summarizer, _ = _run_agent(script, cfg)
+
+    assert summarizer.calls, "compaction should have run"
+    for call in agent_model.calls:
+        assert _orphans(call) == []
+    for call in summarizer.calls:
+        assert _orphans(call) == []
+        # The summarizer must not receive a tool call whose results were cut off.
+        body = call[2:-1]
+        issued = {tc["id"] for m in body if isinstance(m, AIMessage) for tc in m.tool_calls}
+        answered = {m.tool_call_id for m in body if isinstance(m, ToolMessage)}
+        assert issued == answered
+
+
+def test_adjust_cutoff_moves_back_to_tool_call() -> None:
+    msgs = [HumanMessage("h"), _exec_pair(0), ToolMessage("a", tool_call_id="e0a"), ToolMessage("b", tool_call_id="e0b")]
+    assert CompactionMiddleware._adjust_cutoff_for_tool_pairs(msgs, 3) == 1
+    assert CompactionMiddleware._adjust_cutoff_for_tool_pairs(msgs, 2) == 1
+    assert CompactionMiddleware._adjust_cutoff_for_tool_pairs(msgs, 1) == 1
+
+
+def test_adjust_cutoff_moves_forward_when_call_is_first() -> None:
+    msgs = [_exec_pair(0), ToolMessage("a", tool_call_id="e0a"), ToolMessage("b", tool_call_id="e0b"), HumanMessage("h")]
+    assert CompactionMiddleware._adjust_cutoff_for_tool_pairs(msgs, 1) == 3
