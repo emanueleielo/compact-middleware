@@ -202,21 +202,38 @@ def collapse_messages(
     Returns:
         Tuple of (possibly collapsed messages, event or None).
     """
+    result, event, _ = collapse_messages_with_index(messages, config)
+    return result, event
+
+
+def collapse_messages_with_index(
+    messages: list[AnyMessage],
+    config: CollapseConfig,
+) -> tuple[list[AnyMessage], CollapseEvent | None, list[int] | None]:
+    """Like :func:`collapse_messages`, also returning a source index map.
+
+    The third element maps every output message to the index of the input
+    message it came from (a collapse badge maps to the first message of its
+    group), or is ``None`` when nothing was collapsed. Callers that persist
+    cutoffs against the *uncollapsed* history need this to translate indices.
+    """
     if not config.enabled:
-        return messages, None
+        return messages, None, None
 
     groups = _find_collapsible_groups(messages, config.collapse_tools, config.min_group_size)
 
     if not groups:
-        return messages, None
+        return messages, None, None
 
     result: list[AnyMessage] = []
+    sources: list[int] = []
     total_collapsed = 0
     prev_end = 0
 
     for start, end in groups:
         # Add messages before this group
         result.extend(messages[prev_end:start])
+        sources.extend(range(prev_end, start))
 
         # Build collapsed summary
         badge = _build_collapse_badge(messages, start, end)
@@ -236,18 +253,21 @@ def collapse_messages(
             # Keep the last pair
             result.append(last_ai)
             result.append(last_tool)
+            sources.extend((start, end - 2, end - 1))
             total_collapsed += group_size - 1
         else:
             # Group too small after filtering, keep as-is
             result.extend(messages[start:end])
+            sources.extend(range(start, end))
 
         prev_end = end
 
     # Add remaining messages after last group
     result.extend(messages[prev_end:])
+    sources.extend(range(prev_end, len(messages)))
 
     if total_collapsed == 0:
-        return messages, None
+        return messages, None, None
 
     event = CollapseEvent(
         groups_collapsed=len(groups),
@@ -260,4 +280,4 @@ def collapse_messages(
         total_collapsed,
     )
 
-    return result, event
+    return result, event, sources

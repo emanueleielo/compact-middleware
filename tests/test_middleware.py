@@ -148,3 +148,34 @@ def test_adjust_cutoff_moves_back_to_tool_call() -> None:
 def test_adjust_cutoff_moves_forward_when_call_is_first() -> None:
     msgs = [_exec_pair(0), ToolMessage("a", tool_call_id="e0a"), ToolMessage("b", tool_call_id="e0b"), HumanMessage("h")]
     assert CompactionMiddleware._adjust_cutoff_for_tool_pairs(msgs, 1) == 3
+
+
+# ---------------------------------------------------------------------------
+# Cutoff mapping when lightweight levels change the message count
+# ---------------------------------------------------------------------------
+
+
+def _tool_ids(messages: list[BaseMessage]) -> set[str]:
+    return {tc["id"] for m in messages if isinstance(m, AIMessage) for tc in m.tool_calls}
+
+
+def test_collapse_does_not_corrupt_state_cutoff() -> None:
+    script = [_read(i) for i in range(4)] + [_exec_pair(i) for i in range(8)]
+    script.append(AIMessage(content="done"))
+    cfg = CompactionConfig(trigger=("messages", 12), keep=("messages", 4))
+    mw, agent_model, summarizer, result = _run_agent(script, cfg)
+
+    assert len(summarizer.calls) >= 2
+    seen: set[str] = set()
+    for call in summarizer.calls:
+        ids = _tool_ids(call[2:-1])
+        # Nothing that was already summarized may be summarized again ...
+        assert not (ids & seen), f"re-summarized {ids & seen}"
+        seen |= ids
+    # ... and the event must point exactly after the last summarized message.
+    event = mw._thread_states["t1"].event
+    state = result["messages"]
+    kept_ids = _tool_ids(state[event["cutoff_index"]:])
+    summarized_or_kept = seen | kept_ids
+    exec_ids = {f"e{i}{s}" for i in range(8) for s in "ab"}
+    assert exec_ids <= summarized_or_kept

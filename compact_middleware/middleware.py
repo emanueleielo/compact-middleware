@@ -559,16 +559,15 @@ class CompactionMiddleware(AgentMiddleware):
             try:
                 return handler(request.override(messages=decision.messages))
             except ContextOverflowError:
-                decision = DecisionResult(
-                    messages=decision.messages,
+                decision = dataclasses.replace(
+                    decision,
                     level=CompactionLevel.FULL,
-                    tokens_before=decision.tokens_before,
-                    tokens_after=decision.tokens_after,
                     needs_full_compaction=True,
+                    needs_partial_compaction=False,
                 )
 
         return self._perform_compaction_sync(
-            request, handler, decision, ts.event, thread_id
+            request, handler, decision, ts.event, thread_id, len(effective)
         )
 
     # ======================================================================
@@ -601,16 +600,15 @@ class CompactionMiddleware(AgentMiddleware):
                     request.override(messages=decision.messages)
                 )
             except ContextOverflowError:
-                decision = DecisionResult(
-                    messages=decision.messages,
+                decision = dataclasses.replace(
+                    decision,
                     level=CompactionLevel.FULL,
-                    tokens_before=decision.tokens_before,
-                    tokens_after=decision.tokens_after,
                     needs_full_compaction=True,
+                    needs_partial_compaction=False,
                 )
 
         return await self._perform_compaction_async(
-            request, handler, decision, ts.event, thread_id
+            request, handler, decision, ts.event, thread_id, len(effective)
         )
 
     # ======================================================================
@@ -624,6 +622,7 @@ class CompactionMiddleware(AgentMiddleware):
         decision: DecisionResult,
         prior_event: CompactionEvent | None,
         thread_id: str,
+        effective_length: int,
     ) -> ModelResponse:
         messages = decision.messages
         cutoff = self._determine_cutoff_index(messages)
@@ -676,7 +675,10 @@ class CompactionMiddleware(AgentMiddleware):
         new_messages = self._enrich_summary(new_messages, restoration, file_path)
 
         # Save compaction state on the instance
-        state_cutoff = self._compute_state_cutoff(prior_event, cutoff)
+        # ``cutoff`` indexes the processed (possibly collapsed) list; the
+        # persisted cutoff must index the raw effective list instead.
+        effective_cutoff = decision.source_index(cutoff, effective_length)
+        state_cutoff = self._compute_state_cutoff(prior_event, effective_cutoff)
         self._save_compaction_event(
             thread_id,
             CompactionEvent(
@@ -710,6 +712,7 @@ class CompactionMiddleware(AgentMiddleware):
         decision: DecisionResult,
         prior_event: CompactionEvent | None,
         thread_id: str,
+        effective_length: int,
     ) -> ModelResponse:
         messages = decision.messages
         cutoff = self._determine_cutoff_index(messages)
@@ -769,7 +772,10 @@ class CompactionMiddleware(AgentMiddleware):
         )
         new_messages = self._enrich_summary(new_messages, restoration, file_path)
 
-        state_cutoff = self._compute_state_cutoff(prior_event, cutoff)
+        # ``cutoff`` indexes the processed (possibly collapsed) list; the
+        # persisted cutoff must index the raw effective list instead.
+        effective_cutoff = decision.source_index(cutoff, effective_length)
+        state_cutoff = self._compute_state_cutoff(prior_event, effective_cutoff)
         self._save_compaction_event(
             thread_id,
             CompactionEvent(

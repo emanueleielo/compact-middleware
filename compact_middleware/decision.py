@@ -25,7 +25,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 
-from compact_middleware.collapse import collapse_messages
+from compact_middleware.collapse import collapse_messages_with_index
 from compact_middleware.config import CompactionConfig, ContextSize
 from compact_middleware.microcompact import microcompact_messages
 from compact_middleware.state import CollapseEvent, MicrocompactEvent
@@ -69,6 +69,22 @@ class DecisionResult:
     args_truncated: bool = False
     needs_full_compaction: bool = False
     needs_partial_compaction: bool = False
+    source_indices: list[int] | None = None
+    """For each entry of ``messages``, its index in the evaluated input list.
+
+    ``None`` means the mapping is the identity (no level changed the count).
+    """
+
+    def source_index(self, index: int, source_length: int) -> int:
+        """Translate an index into ``messages`` back to the input list.
+
+        ``index == len(messages)`` (i.e. "everything") maps to ``source_length``.
+        """
+        if self.source_indices is None:
+            return index
+        if index >= len(self.source_indices):
+            return source_length
+        return self.source_indices[index]
 
 
 def get_max_input_tokens(model_profile: dict[str, Any] | None) -> int | None:
@@ -183,7 +199,8 @@ def evaluate(
     # ------------------------------------------------------------------
 
     # Level 1: Collapse consecutive read/search groups
-    collapsed, c_event = collapse_messages(current_messages, config.collapse)
+    source_indices: list[int] | None = None
+    collapsed, c_event, source_indices = collapse_messages_with_index(current_messages, config.collapse)
     if c_event is not None:
         current_messages = collapsed
         current_level = CompactionLevel.COLLAPSE
@@ -235,6 +252,7 @@ def evaluate(
             collapse_event=collapse_event,
             microcompact_event=microcompact_event,
             args_truncated=args_truncated,
+            source_indices=source_indices,
         )
 
     still_over = should_trigger(
@@ -262,6 +280,7 @@ def evaluate(
         args_truncated=args_truncated,
         needs_full_compaction=needs_full,
         needs_partial_compaction=needs_partial,
+        source_indices=source_indices,
     )
 
 
