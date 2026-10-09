@@ -567,7 +567,7 @@ class CompactionMiddleware(AgentMiddleware):
                 )
 
         return self._perform_compaction_sync(
-            request, handler, decision, ts.event, thread_id, len(effective)
+            request, handler, decision, ts.event, thread_id, effective
         )
 
     # ======================================================================
@@ -608,7 +608,7 @@ class CompactionMiddleware(AgentMiddleware):
                 )
 
         return await self._perform_compaction_async(
-            request, handler, decision, ts.event, thread_id, len(effective)
+            request, handler, decision, ts.event, thread_id, effective
         )
 
     # ======================================================================
@@ -622,19 +622,22 @@ class CompactionMiddleware(AgentMiddleware):
         decision: DecisionResult,
         prior_event: CompactionEvent | None,
         thread_id: str,
-        effective_length: int,
+        effective: list[AnyMessage],
     ) -> ModelResponse:
         messages = decision.messages
         cutoff = self._determine_cutoff_index(messages)
+        # ``cutoff`` indexes the processed (possibly collapsed) list; the
+        # persisted cutoff, the transcript and restoration use the raw
+        # effective list so nothing collapsed/truncated/cleared is lost.
+        effective_cutoff = decision.source_index(cutoff, len(effective))
+        original_prefix = effective[:effective_cutoff]
 
         if cutoff <= 0:
             return handler(request.override(messages=messages))
 
-        to_summarize = messages[:cutoff]
-
         # Offload to backend
         backend = self._get_backend(request.state, request.runtime)
-        file_path = self._offload_to_backend(backend, to_summarize, thread_id)
+        file_path = self._offload_to_backend(backend, original_prefix, thread_id)
         if file_path is None:
             warnings.warn(
                 "Backend offload failed — older messages will not be recoverable.",
@@ -668,16 +671,13 @@ class CompactionMiddleware(AgentMiddleware):
         # Post-compaction restoration
         restoration = build_restoration_context(
             backend,
-            to_summarize,
+            original_prefix,
             dict(request.state),
             self._config.restoration,
         )
         new_messages = self._enrich_summary(new_messages, restoration, file_path)
 
         # Save compaction state on the instance
-        # ``cutoff`` indexes the processed (possibly collapsed) list; the
-        # persisted cutoff must index the raw effective list instead.
-        effective_cutoff = decision.source_index(cutoff, effective_length)
         state_cutoff = self._compute_state_cutoff(prior_event, effective_cutoff)
         self._save_compaction_event(
             thread_id,
@@ -712,15 +712,19 @@ class CompactionMiddleware(AgentMiddleware):
         decision: DecisionResult,
         prior_event: CompactionEvent | None,
         thread_id: str,
-        effective_length: int,
+        effective: list[AnyMessage],
     ) -> ModelResponse:
         messages = decision.messages
         cutoff = self._determine_cutoff_index(messages)
+        # ``cutoff`` indexes the processed (possibly collapsed) list; the
+        # persisted cutoff, the transcript and restoration use the raw
+        # effective list so nothing collapsed/truncated/cleared is lost.
+        effective_cutoff = decision.source_index(cutoff, len(effective))
+        original_prefix = effective[:effective_cutoff]
 
         if cutoff <= 0:
             return await handler(request.override(messages=messages))
 
-        to_summarize = messages[:cutoff]
         backend = self._get_backend(request.state, request.runtime)
 
         # Offload + summarize concurrently
@@ -728,7 +732,7 @@ class CompactionMiddleware(AgentMiddleware):
             if decision.needs_partial_compaction:
                 file_path, (new_messages, _, _) = await asyncio.gather(
                     self._aoffload_to_backend(
-                        backend, to_summarize, thread_id
+                        backend, original_prefix, thread_id
                     ),
                     apartial_compact_conversation(
                         messages,
@@ -742,7 +746,7 @@ class CompactionMiddleware(AgentMiddleware):
             else:
                 file_path, (new_messages, _, _) = await asyncio.gather(
                     self._aoffload_to_backend(
-                        backend, to_summarize, thread_id
+                        backend, original_prefix, thread_id
                     ),
                     acompact_conversation(
                         messages,
@@ -766,15 +770,12 @@ class CompactionMiddleware(AgentMiddleware):
         # Async restoration
         restoration = await abuild_restoration_context(
             backend,
-            to_summarize,
+            original_prefix,
             dict(request.state),
             self._config.restoration,
         )
         new_messages = self._enrich_summary(new_messages, restoration, file_path)
 
-        # ``cutoff`` indexes the processed (possibly collapsed) list; the
-        # persisted cutoff must index the raw effective list instead.
-        effective_cutoff = decision.source_index(cutoff, effective_length)
         state_cutoff = self._compute_state_cutoff(prior_event, effective_cutoff)
         self._save_compaction_event(
             thread_id,

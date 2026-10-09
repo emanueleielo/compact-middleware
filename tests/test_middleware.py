@@ -179,3 +179,19 @@ def test_collapse_does_not_corrupt_state_cutoff() -> None:
     summarized_or_kept = seen | kept_ids
     exec_ids = {f"e{i}{s}" for i in range(8) for s in "ab"}
     assert exec_ids <= summarized_or_kept
+
+
+def test_transcript_contains_unprocessed_messages() -> None:
+    """Collapsed tool results must still reach the offloaded transcript."""
+    script = [_read(i) for i in range(4)] + [_exec_pair(i) for i in range(4)]
+    script.append(AIMessage(content="done"))
+    backend = MemoryBackend()
+    cfg = CompactionConfig(trigger=("messages", 12), keep=("messages", 4))
+    _, _, summarizer, _ = _run_agent(script, cfg, backend=backend)
+
+    assert summarizer.calls
+    transcript = backend.files["/conversation_history/t1.md"]
+    # r0..r2 were collapsed away in the model's view, but the transcript is
+    # advertised as the full history.
+    for i in range(3):
+        assert f"CONTENT OF /f{i}" in transcript
