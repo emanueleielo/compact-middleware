@@ -635,14 +635,7 @@ class CompactionMiddleware(AgentMiddleware):
         if cutoff <= 0:
             return handler(request.override(messages=messages))
 
-        # Offload to backend
         backend = self._get_backend(request.state, request.runtime)
-        file_path = self._offload_to_backend(backend, original_prefix, thread_id)
-        if file_path is None:
-            warnings.warn(
-                "Backend offload failed — older messages will not be recoverable.",
-                stacklevel=2,
-            )
 
         # Generate summary
         try:
@@ -667,6 +660,15 @@ class CompactionMiddleware(AgentMiddleware):
             logger.exception("Compaction failed")
             self._increment_failures(thread_id)
             return handler(request.override(messages=messages))
+
+        # Offload only once the summary exists: a failed attempt must not
+        # append a transcript section that the retry will append again.
+        file_path = self._offload_to_backend(backend, original_prefix, thread_id)
+        if file_path is None:
+            warnings.warn(
+                "Backend offload failed — older messages will not be recoverable.",
+                stacklevel=2,
+            )
 
         # Post-compaction restoration
         restoration = build_restoration_context(

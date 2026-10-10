@@ -103,8 +103,9 @@ def _run_agent(
     config: CompactionConfig,
     backend: MemoryBackend | None = None,
     thread_id: str | None = "t1",
+    summarizer_script: list | None = None,
 ) -> tuple[CompactionMiddleware, ScriptedModel, ScriptedModel, dict]:
-    summarizer = ScriptedModel(calls=[], script=[])
+    summarizer = ScriptedModel(calls=[], script=list(summarizer_script or []))
     agent_model = ScriptedModel(calls=[], script=list(script))
     mw = CompactionMiddleware(model=summarizer, backend=backend or MemoryBackend(), config=config)
     agent = create_agent(model=agent_model, tools=[read_file, execute], middleware=[mw])
@@ -195,3 +196,21 @@ def test_transcript_contains_unprocessed_messages() -> None:
     # advertised as the full history.
     for i in range(3):
         assert f"CONTENT OF /f{i}" in transcript
+
+
+def test_failed_summary_does_not_write_transcript_and_counts_failure() -> None:
+    script = [_exec_pair(i) for i in range(5)] + [AIMessage(content="done")]
+    backend = MemoryBackend()
+    cfg = CompactionConfig(
+        trigger=("messages", 8), keep=("messages", 4), max_consecutive_failures=1
+    )
+    mw, agent_model, summarizer, _ = _run_agent(
+        script, cfg, backend=backend, summarizer_script=[RuntimeError("boom")]
+    )
+    # One failed attempt, then the circuit breaker stops further attempts.
+    assert len(summarizer.calls) == 1
+    assert mw._thread_states["t1"].failures == 1
+    assert mw._thread_states["t1"].event is None
+    assert backend.files == {}
+    # The agent kept working with the uncompacted history.
+    assert agent_model.calls[-1][-1].content.startswith("ran")
