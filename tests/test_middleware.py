@@ -214,3 +214,34 @@ def test_failed_summary_does_not_write_transcript_and_counts_failure() -> None:
     assert backend.files == {}
     # The agent kept working with the uncompacted history.
     assert agent_model.calls[-1][-1].content.startswith("ran")
+
+
+# ---------------------------------------------------------------------------
+# Compaction state must not leak between conversations
+# ---------------------------------------------------------------------------
+
+
+def test_compaction_state_not_shared_between_conversations_without_thread_id() -> None:
+    summarizer = ScriptedModel(calls=[], script=[], default_text="<summary>SECRET OF ALICE</summary>")
+    cfg = CompactionConfig(trigger=("messages", 8), keep=("messages", 2))
+    mw = CompactionMiddleware(model=summarizer, backend=MemoryBackend(), config=cfg)
+
+    alice_model = ScriptedModel(calls=[], script=[_exec_pair(i) for i in range(5)] + [AIMessage("ok")])
+    create_agent(model=alice_model, tools=[execute], middleware=[mw]).invoke(
+        {"messages": [HumanMessage("alice: my password is hunter2")]}
+    )
+    assert summarizer.calls, "first conversation should have been compacted"
+
+    bob_model = ScriptedModel(calls=[], script=[AIMessage("hi bob")])
+    create_agent(model=bob_model, tools=[execute], middleware=[mw]).invoke(
+        {"messages": [HumanMessage("bob: hello")]}
+    )
+    seen_by_bob = "\n".join(str(m.content) for m in bob_model.calls[0])
+    assert "SECRET OF ALICE" not in seen_by_bob
+    assert "bob: hello" in seen_by_bob
+
+
+def test_event_with_unknown_cutoff_does_not_drop_history() -> None:
+    event = {"cutoff_index": 99, "summary_message": HumanMessage("S")}
+    msgs = [HumanMessage("a"), HumanMessage("b")]
+    assert CompactionMiddleware._apply_event_to_messages(msgs, event) == msgs  # type: ignore[arg-type]

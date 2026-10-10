@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import logging
 import threading
 import uuid
@@ -224,17 +225,67 @@ class CompactionMiddleware(AgentMiddleware):
 
     # --- Per-thread state helpers ---
 
-    def _get_thread_state(self, thread_id: str) -> _ThreadCompactionState:
+    def _get_thread_state(
+        self,
+        thread_id: str,
+        messages: list[AnyMessage] | None = None,
+    ) -> _ThreadCompactionState:
+        """Return the per-thread state, discarding it if it is stale.
+
+        When ``messages`` is given, a stored compaction event is only kept if
+        it still matches that history (see :meth:`_event_matches`). This
+        matters most without a ``thread_id``: every invocation then shares
+        one fallback key, and a summary of one conversation must never be
+        spliced into another (that both corrupts the new conversation and
+        leaks the old one's content to whoever sent it).
+        """
         with self._lock:
-            if thread_id not in self._thread_states:
-                self._thread_states[thread_id] = _ThreadCompactionState()
-            return self._thread_states[thread_id]
+            ts = self._thread_states.get(thread_id)
+            if ts is None or (
+                messages is not None
+                and ts.event is not None
+                and not self._event_matches(ts.event, messages)
+            ):
+                if ts is not None:
+                    logger.warning(
+                        "Discarding compaction state for thread %s: it does not "
+                        "match the current message history",
+                        thread_id,
+                    )
+                ts = _ThreadCompactionState()
+                self._thread_states[thread_id] = ts
+            return ts
+
+    @staticmethod
+    def _message_fingerprint(msg: AnyMessage) -> str:
+        if msg.id:
+            return f"id:{msg.id}"
+        digest = hashlib.sha256(
+            f"{msg.type}\x00{msg.content!r}".encode("utf-8", "replace")
+        ).hexdigest()
+        return f"sha256:{digest}"
+
+    @classmethod
+    def _event_matches(cls, event: CompactionEvent, messages: list[AnyMessage]) -> bool:
+        cutoff = event.get("cutoff_index")
+        anchor = event.get("anchor")
+        if not isinstance(cutoff, int) or cutoff < 1 or cutoff > len(messages):
+            return False
+        if anchor is None:
+            return True
+        return cls._message_fingerprint(messages[cutoff - 1]) == anchor
 
     def _save_compaction_event(
         self,
         thread_id: str,
         event: CompactionEvent,
+        state_messages: list[AnyMessage],
     ) -> None:
+        cutoff = event["cutoff_index"]
+        if 0 < cutoff <= len(state_messages):
+            # Remember the last summarized message so the event can later be
+            # checked against the history it is applied to.
+            event["anchor"] = self._message_fingerprint(state_messages[cutoff - 1])
         with self._lock:
             ts = self._thread_states.setdefault(
                 thread_id, _ThreadCompactionState()
@@ -311,12 +362,14 @@ class CompactionMiddleware(AgentMiddleware):
             return list(messages)
 
         if cutoff_idx > len(messages):
+            # Never replace a history we do not recognise with a summary of
+            # some other one; fall back to the raw messages instead.
             logger.warning(
-                "Compaction cutoff %d > message count %d",
+                "Compaction cutoff %d > message count %d; ignoring event",
                 cutoff_idx,
                 len(messages),
             )
-            return [summary_msg]
+            return list(messages)
 
         return [summary_msg, *messages[cutoff_idx:]]
 
@@ -541,7 +594,7 @@ class CompactionMiddleware(AgentMiddleware):
         5. Call handler with the (possibly compacted) messages
         """
         thread_id = self._get_thread_id()
-        ts = self._get_thread_state(thread_id)
+        ts = self._get_thread_state(thread_id, request.messages)
 
         effective = self._apply_event_to_messages(request.messages, ts.event)
 
@@ -581,7 +634,7 @@ class CompactionMiddleware(AgentMiddleware):
     ) -> ModelResponse:
         """Async version of wrap_model_call."""
         thread_id = self._get_thread_id()
-        ts = self._get_thread_state(thread_id)
+        ts = self._get_thread_state(thread_id, request.messages)
 
         effective = self._apply_event_to_messages(request.messages, ts.event)
 
@@ -695,6 +748,7 @@ class CompactionMiddleware(AgentMiddleware):
                 tokens_before=decision.tokens_before,
                 tokens_after=estimate_tokens(new_messages),
             ),
+            request.messages,
         )
 
         logger.info(
@@ -793,6 +847,7 @@ class CompactionMiddleware(AgentMiddleware):
                 tokens_before=decision.tokens_before,
                 tokens_after=estimate_tokens(new_messages),
             ),
+            request.messages,
         )
 
         logger.info(
@@ -891,9 +946,8 @@ class CompactionToolMiddleware(AgentMiddleware):
         c = self._compaction
         tool_call_id = runtime.tool_call_id or ""
         thread_id = c._get_thread_id()
-        ts = c._get_thread_state(thread_id)
-
         messages = runtime.state.get("messages", [])
+        ts = c._get_thread_state(thread_id, messages)
         effective = c._apply_event_to_messages(messages, ts.event)
 
         if not self._is_eligible_for_compaction(effective):
@@ -953,6 +1007,7 @@ class CompactionToolMiddleware(AgentMiddleware):
                 tokens_before=estimate_tokens(effective),
                 tokens_after=estimate_tokens(new_messages),
             ),
+            messages,
         )
 
         return self._tool_message(
@@ -964,9 +1019,8 @@ class CompactionToolMiddleware(AgentMiddleware):
         c = self._compaction
         tool_call_id = runtime.tool_call_id or ""
         thread_id = c._get_thread_id()
-        ts = c._get_thread_state(thread_id)
-
         messages = runtime.state.get("messages", [])
+        ts = c._get_thread_state(thread_id, messages)
         effective = c._apply_event_to_messages(messages, ts.event)
 
         if not self._is_eligible_for_compaction(effective):
@@ -1025,6 +1079,7 @@ class CompactionToolMiddleware(AgentMiddleware):
                 tokens_before=estimate_tokens(effective),
                 tokens_after=estimate_tokens(new_messages),
             ),
+            messages,
         )
 
         return self._tool_message(

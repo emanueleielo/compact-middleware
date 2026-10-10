@@ -23,6 +23,8 @@ class CompactionEvent(TypedDict):
         strategy: Which compaction strategy was used.
         tokens_before: Estimated tokens before compaction.
         tokens_after: Estimated tokens after compaction.
+        anchor: Fingerprint of the last summarized state message, used to
+            detect when the event no longer matches the history.
     """
 
     cutoff_index: int
@@ -31,6 +33,7 @@ class CompactionEvent(TypedDict):
     strategy: str
     tokens_before: int
     tokens_after: int
+    anchor: NotRequired[str]
 
 
 class MicrocompactEvent(TypedDict):
