@@ -157,9 +157,10 @@ def estimate_tokens(
 def get_token_usage(message: AnyMessage) -> dict[str, int] | None:
     """Extract token usage from an AIMessage's response metadata.
 
-    LangChain stores API usage in ``response_metadata`` under keys like
-    ``token_usage``, ``usage``, or ``usage_metadata``. Supports Anthropic,
-    OpenAI, and generic LangChain formats.
+    Prefers the standard ``AIMessage.usage_metadata`` field, then falls back
+    to provider-specific ``response_metadata`` keys (``usage``,
+    ``token_usage``, ``usage_metadata``). Supports Anthropic, OpenAI, and
+    generic LangChain formats.
 
     Args:
         message: Any LangChain message (only AIMessages carry usage).
@@ -169,6 +170,27 @@ def get_token_usage(message: AnyMessage) -> dict[str, int] | None:
     """
     if not isinstance(message, AIMessage):
         return None
+
+    usage = _get_raw_token_usage(message)
+    if usage is None or usage.get("input_tokens", 0) <= 0:
+        # A zero input count cannot be a real request (the prompt is never
+        # empty); anchoring on it would make the context look empty.
+        return None
+    return usage
+
+
+def _get_raw_token_usage(message: AIMessage) -> dict[str, int] | None:
+    # Standard LangChain field, populated by every maintained provider
+    # integration (and the only place usage lands when streaming). Its
+    # ``input_tokens`` already includes cache reads/writes.
+    standard = getattr(message, "usage_metadata", None)
+    if isinstance(standard, dict) and standard.get("input_tokens") is not None:
+        return {
+            "input_tokens": standard.get("input_tokens", 0),
+            "output_tokens": standard.get("output_tokens", 0),
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+        }
 
     meta = getattr(message, "response_metadata", None)
     if not isinstance(meta, dict):

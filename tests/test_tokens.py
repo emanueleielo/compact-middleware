@@ -202,3 +202,43 @@ def test_enforce_message_budget_aggregate() -> None:
     total_chars = sum(len(m.content) for m in result)
     # Should be capped around per_message_chars
     assert total_chars <= 110_000  # some slack for the truncation message
+
+
+def test_get_token_usage_standard_usage_metadata() -> None:
+    """Streaming and non-Anthropic/OpenAI providers only set ``usage_metadata``."""
+    msg = AIMessage(
+        content="hello",
+        usage_metadata={"input_tokens": 1200, "output_tokens": 30, "total_tokens": 1230},
+    )
+    usage = get_token_usage(msg)
+    assert usage is not None
+    assert get_token_count_from_usage(usage) == 1230
+
+
+def test_get_token_usage_standard_field_not_double_counting_cache() -> None:
+    # Standard input_tokens already includes cache reads; the raw Anthropic
+    # dict reports them separately. Both must give the same total.
+    msg = AIMessage(
+        content="hello",
+        usage_metadata={
+            "input_tokens": 1100,
+            "output_tokens": 10,
+            "total_tokens": 1110,
+            "input_token_details": {"cache_read": 1000},
+        },
+        response_metadata={
+            "usage": {"input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": 10}
+        },
+    )
+    usage = get_token_usage(msg)
+    assert usage is not None
+    assert get_token_count_from_usage(usage) == 1110
+
+
+def test_zero_usage_is_ignored() -> None:
+    msgs = [
+        HumanMessage(content="x" * 4000),
+        AIMessage(content="r", usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}),
+    ]
+    assert get_token_usage(msgs[1]) is None
+    assert token_count_with_estimation(msgs) > 1000
