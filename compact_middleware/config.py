@@ -221,6 +221,11 @@ class CompactionConfig:
             raise ValueError("max_consecutive_failures must be >= 0")
         if self.ptl_max_retries < 0:
             raise ValueError("ptl_max_retries must be >= 0")
+        prefix = self.history_path_prefix
+        if not prefix.startswith("/") or ".." in prefix.split("/"):
+            raise ValueError(
+                f"history_path_prefix must be an absolute path without '..', got {prefix!r}"
+            )
 
 
 def compute_compaction_defaults(model: BaseChatModel) -> CompactionConfig:

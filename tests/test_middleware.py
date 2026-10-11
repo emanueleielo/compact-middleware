@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
@@ -245,3 +246,34 @@ def test_event_with_unknown_cutoff_does_not_drop_history() -> None:
     event = {"cutoff_index": 99, "summary_message": HumanMessage("S")}
     msgs = [HumanMessage("a"), HumanMessage("b")]
     assert CompactionMiddleware._apply_event_to_messages(msgs, event) == msgs  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Transcript path handling
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "thread_id",
+    ["../../memory/AGENTS", "/etc/passwd", "a/b", "..", "", "x" * 500, "ünï cödé"],
+)
+def test_history_path_cannot_escape_prefix(thread_id: str) -> None:
+    mw = CompactionMiddleware(model=ScriptedModel(), backend=MemoryBackend())
+    path = mw._get_history_path(thread_id)
+    assert path.startswith("/conversation_history/")
+    name = path[len("/conversation_history/"):]
+    assert "/" not in name and name not in (".md", "..md")
+    assert ".." not in path.split("/")
+
+
+def test_history_path_keeps_plain_ids_and_avoids_collisions() -> None:
+    mw = CompactionMiddleware(model=ScriptedModel(), backend=MemoryBackend())
+    assert mw._get_history_path("thread-42_a.b") == "/conversation_history/thread-42_a.b.md"
+    assert mw._get_history_path("a/b") != mw._get_history_path("a_b")
+
+
+def test_history_path_prefix_is_validated() -> None:
+    with pytest.raises(ValueError):
+        CompactionConfig(history_path_prefix="../outside")
+    with pytest.raises(ValueError):
+        CompactionConfig(history_path_prefix="/data/../etc")

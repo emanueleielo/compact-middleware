@@ -20,6 +20,7 @@ import asyncio
 import dataclasses
 import hashlib
 import logging
+import re
 import threading
 import uuid
 import warnings
@@ -81,6 +82,8 @@ if TYPE_CHECKING:
     from langgraph.runtime import Runtime
 
 logger = logging.getLogger(__name__)
+
+_UNSAFE_PATH_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
 
 
 def _resolve_model(model: str) -> BaseChatModel:
@@ -334,7 +337,20 @@ class CompactionMiddleware(AgentMiddleware):
         return self._fallback_thread_id
 
     def _get_history_path(self, thread_id: str) -> str:
-        return f"{self._config.history_path_prefix}/{thread_id}.md"
+        """Backend path of the transcript for ``thread_id``.
+
+        ``thread_id`` often comes straight from API callers, so it is reduced
+        to a safe file name: without this, an id such as ``../../memory/AGENTS``
+        would let a caller append conversation text to arbitrary backend files.
+        Ids that had to be changed get a short hash so distinct ids never
+        collide.
+        """
+        safe = _UNSAFE_PATH_CHARS.sub("_", thread_id).strip(".")[:80]
+        if not safe or safe != thread_id:
+            digest = hashlib.sha256(thread_id.encode("utf-8", "replace")).hexdigest()[:12]
+            safe = f"{safe or 'thread'}-{digest}"
+        prefix = self._config.history_path_prefix.rstrip("/")
+        return f"{prefix}/{safe}.md"
 
     # --- Message utils ---
 
