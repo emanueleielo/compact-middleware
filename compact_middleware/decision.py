@@ -154,6 +154,16 @@ def should_trigger(
     return False
 
 
+def _processed_floor(usage_floor: int, source_indices: list[int] | None) -> int:
+    """Translate a usage floor on the input list to the collapsed list."""
+    if usage_floor <= 0 or source_indices is None:
+        return usage_floor
+    for i, src in enumerate(source_indices):
+        if src >= usage_floor:
+            return i
+    return len(source_indices)
+
+
 def evaluate(
     messages: list[AnyMessage],
     system_message: SystemMessage | None,
@@ -161,6 +171,7 @@ def evaluate(
     config: CompactionConfig,
     max_input_tokens: int | None,
     consecutive_failures: int = 0,
+    usage_floor: int = 0,
 ) -> DecisionResult:
     """Run the multi-level decision cascade.
 
@@ -180,13 +191,17 @@ def evaluate(
         config: Full compaction configuration.
         max_input_tokens: Model's max input token limit.
         consecutive_failures: Current circuit breaker counter.
+        usage_floor: Index into ``messages`` before which API usage figures
+            are stale (they predate the last compaction) and must not anchor
+            the token count.
 
     Returns:
         DecisionResult with modified messages and metadata.
     """
     # Estimate current tokens (hybrid: real API usage + heuristic for tail)
+    offset = 1 if system_message is not None else 0
     counted = [system_message, *messages] if system_message is not None else list(messages)
-    tokens_before = token_count_with_estimation(counted)
+    tokens_before = token_count_with_estimation(counted, usage_floor=usage_floor + offset)
 
     current_messages = messages
     current_level = CompactionLevel.NONE
@@ -213,6 +228,7 @@ def evaluate(
         tools,
         config.truncate_args,
         max_input_tokens,
+        usage_floor=_processed_floor(usage_floor, source_indices),
     )
     if was_truncated:
         current_messages = truncated
@@ -231,7 +247,9 @@ def evaluate(
 
     # Re-estimate after lightweight levels
     counted_after = [system_message, *current_messages] if system_message is not None else list(current_messages)
-    tokens_after = token_count_with_estimation(counted_after)
+    tokens_after = token_count_with_estimation(
+        counted_after, usage_floor=_processed_floor(usage_floor, source_indices) + offset
+    )
 
     # ------------------------------------------------------------------
     # LLM-based compaction — only when token threshold is exceeded

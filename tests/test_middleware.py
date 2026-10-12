@@ -7,7 +7,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 
-from compact_middleware import CompactionConfig, CompactionMiddleware
+from compact_middleware import CompactionConfig, CompactionMiddleware, CompactionToolMiddleware
 from compact_middleware.config import CollapseConfig, MicrocompactConfig
 from compact_middleware.middleware import COMPACTION_SYSTEM_PROMPT, _append_to_system_message
 
@@ -277,3 +277,45 @@ def test_history_path_prefix_is_validated() -> None:
         CompactionConfig(history_path_prefix="../outside")
     with pytest.raises(ValueError):
         CompactionConfig(history_path_prefix="/data/../etc")
+
+
+# ---------------------------------------------------------------------------
+# Manual compaction tool
+# ---------------------------------------------------------------------------
+
+
+def _with_usage(msg: AIMessage, input_tokens: int) -> AIMessage:
+    msg.usage_metadata = {"input_tokens": input_tokens, "output_tokens": 10, "total_tokens": input_tokens + 10}
+    return msg
+
+
+def _run_tool_agent(script: list[AIMessage], cfg: CompactionConfig) -> tuple[CompactionMiddleware, ScriptedModel, ScriptedModel, dict]:
+    summarizer = ScriptedModel(calls=[], script=[])
+    agent_model = ScriptedModel(calls=[], script=list(script))
+    mw = CompactionMiddleware(model=summarizer, backend=MemoryBackend(), config=cfg)
+    agent = create_agent(
+        model=agent_model, tools=[execute], middleware=[mw, CompactionToolMiddleware(mw)]
+    )
+    result = agent.invoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "t1"}})
+    return mw, agent_model, summarizer, result
+
+
+def test_manual_compaction_is_not_immediately_repeated() -> None:
+    script = [_with_usage(_exec_pair(i), 20_000 * (i + 1)) for i in range(4)]
+    script.append(
+        _with_usage(
+            AIMessage(content="", tool_calls=[{"name": "compact_conversation", "args": {}, "id": "c1"}]),
+            100_000,
+        )
+    )
+    script.append(AIMessage(content="done"))
+    cfg = CompactionConfig(trigger=("tokens", 100_000), keep=("messages", 2))
+    mw, agent_model, summarizer, result = _run_tool_agent(script, cfg)
+
+    tool_reply = [m for m in result["messages"] if isinstance(m, ToolMessage) and m.tool_call_id == "c1"][0]
+    assert "Conversation compacted" in tool_reply.content
+    # The AIMessage that called the tool reports the *old* context size;
+    # it must not trigger a second (automatic) compaction right away.
+    assert len(summarizer.calls) == 1
+    last_call = [m for m in agent_model.calls[-1] if not isinstance(m, SystemMessage)]
+    assert "SUMMARY OF EARLIER WORK" in str(last_call[0].content)

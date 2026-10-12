@@ -284,6 +284,7 @@ class CompactionMiddleware(AgentMiddleware):
         event: CompactionEvent,
         state_messages: list[AnyMessage],
     ) -> None:
+        event["history_length"] = len(state_messages)
         cutoff = event["cutoff_index"]
         if 0 < cutoff <= len(state_messages):
             # Remember the last summarized message so the event can later be
@@ -388,6 +389,24 @@ class CompactionMiddleware(AgentMiddleware):
             return list(messages)
 
         return [summary_msg, *messages[cutoff_idx:]]
+
+    @staticmethod
+    def _usage_floor(event: CompactionEvent | None) -> int:
+        """First effective-list index whose API usage postdates ``event``.
+
+        Effective list = ``[summary, *state[cutoff:]]``, so state index ``k``
+        maps to effective index ``k - cutoff + 1``. Messages that were already
+        in the history when compaction ran (e.g. the AIMessage that called
+        ``compact_conversation``) report the pre-compaction context size;
+        anchoring on them would re-trigger compaction immediately.
+        """
+        if event is None:
+            return 0
+        history_length = event.get("history_length")
+        cutoff = event.get("cutoff_index")
+        if not isinstance(history_length, int) or not isinstance(cutoff, int):
+            return 0
+        return max(0, history_length - cutoff + 1)
 
     @staticmethod
     def _compute_state_cutoff(
@@ -621,6 +640,7 @@ class CompactionMiddleware(AgentMiddleware):
             self._config,
             self._max_input_tokens,
             ts.failures,
+            usage_floor=self._usage_floor(ts.event),
         )
 
         # No full compaction needed — try the call with lightweight fixes
@@ -661,6 +681,7 @@ class CompactionMiddleware(AgentMiddleware):
             self._config,
             self._max_input_tokens,
             ts.failures,
+            usage_floor=self._usage_floor(ts.event),
         )
 
         if not decision.needs_full_compaction and not decision.needs_partial_compaction:
@@ -926,7 +947,7 @@ class CompactionToolMiddleware(AgentMiddleware):
         )
 
     def _is_eligible_for_compaction(
-        self, messages: list[AnyMessage]
+        self, messages: list[AnyMessage], usage_floor: int = 0
     ) -> bool:
         config = self._compaction.config
         trigger = config.trigger
@@ -934,7 +955,7 @@ class CompactionToolMiddleware(AgentMiddleware):
             return False
 
         conditions = trigger if isinstance(trigger, list) else [trigger]
-        total_tokens = token_count_with_estimation(messages)
+        total_tokens = token_count_with_estimation(messages, usage_floor=usage_floor)
         max_input = self._compaction._max_input_tokens
 
         for kind, value in conditions:
@@ -966,7 +987,7 @@ class CompactionToolMiddleware(AgentMiddleware):
         ts = c._get_thread_state(thread_id, messages)
         effective = c._apply_event_to_messages(messages, ts.event)
 
-        if not self._is_eligible_for_compaction(effective):
+        if not self._is_eligible_for_compaction(effective, c._usage_floor(ts.event)):
             return self._tool_message(
                 tool_call_id,
                 "Nothing to compact yet — conversation is within the token budget.",
@@ -1039,7 +1060,7 @@ class CompactionToolMiddleware(AgentMiddleware):
         ts = c._get_thread_state(thread_id, messages)
         effective = c._apply_event_to_messages(messages, ts.event)
 
-        if not self._is_eligible_for_compaction(effective):
+        if not self._is_eligible_for_compaction(effective, c._usage_floor(ts.event)):
             return self._tool_message(
                 tool_call_id,
                 "Nothing to compact yet — conversation is within the token budget.",

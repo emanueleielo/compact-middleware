@@ -151,6 +151,8 @@ def truncate_args(
     tools: list[BaseTool | dict[str, Any]] | None,
     config: TruncateArgsConfig,
     max_input_tokens: int | None = None,
+    *,
+    usage_floor: int = 0,
 ) -> tuple[list[AnyMessage], bool]:
     """Truncate large tool call arguments in old messages.
 
@@ -160,13 +162,15 @@ def truncate_args(
         tools: Tools (for token counting).
         config: Truncation configuration.
         max_input_tokens: Model's max input tokens (for fraction triggers).
+        usage_floor: See :func:`token_count_with_estimation`.
 
     Returns:
         Tuple of (possibly truncated messages, was_modified).
     """
     # Estimate total tokens
     counted = [system_message, *messages] if system_message is not None else list(messages)
-    total_tokens = token_count_with_estimation(counted, pad=False)
+    offset = 1 if system_message is not None else 0
+    total_tokens = token_count_with_estimation(counted, pad=False, usage_floor=usage_floor + offset)
 
     if not _should_truncate_args(messages, total_tokens, config.trigger, max_input_tokens):
         return messages, False

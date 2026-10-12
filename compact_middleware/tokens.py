@@ -249,6 +249,7 @@ def token_count_with_estimation(
     messages: list[AnyMessage],
     *,
     pad: bool = True,
+    usage_floor: int = 0,
 ) -> int:
     """Hybrid token count: real API usage + heuristic for new messages.
 
@@ -265,12 +266,15 @@ def token_count_with_estimation(
         messages: LangChain messages (conversation history).
         pad: If True, apply the conservative 4/3 padding to the heuristic
              portion only (the real count is already exact).
+        usage_floor: Only messages at or after this index may serve as the
+             usage anchor. Used after compaction: responses produced before
+             it report the size of the *uncompacted* context.
 
     Returns:
         Estimated total token count.
     """
     # Walk backwards to find the last message with real usage
-    for i in range(len(messages) - 1, -1, -1):
+    for i in range(len(messages) - 1, max(usage_floor, 0) - 1, -1):
         usage = get_token_usage(messages[i])
         if usage is not None:
             real_count = get_token_count_from_usage(usage)

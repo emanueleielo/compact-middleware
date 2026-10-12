@@ -25,6 +25,8 @@ class CompactionEvent(TypedDict):
         tokens_after: Estimated tokens after compaction.
         anchor: Fingerprint of the last summarized state message, used to
             detect when the event no longer matches the history.
+        history_length: Number of state messages when compaction ran; API
+            usage reported by earlier messages is stale.
     """
 
     cutoff_index: int
@@ -34,6 +36,7 @@ class CompactionEvent(TypedDict):
     tokens_before: int
     tokens_after: int
     anchor: NotRequired[str]
+    history_length: NotRequired[int]
 
 
 class MicrocompactEvent(TypedDict):
