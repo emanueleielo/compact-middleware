@@ -611,6 +611,40 @@ class CompactionMiddleware(AgentMiddleware):
 
         return new_messages
 
+    # --- Response timestamps (needed by time-based microcompaction) ---
+
+    @staticmethod
+    def _stamp_response(response: Any) -> Any:
+        """Record when each AIMessage in ``response`` was produced.
+
+        Time-based microcompaction measures the gap since the last assistant
+        message, but chat models do not put a timestamp on their messages,
+        so without this the feature could never fire. The timestamp goes in
+        ``response_metadata``, which providers never send back to the API.
+        """
+        now = datetime.now(UTC).isoformat()
+        messages = response.result if hasattr(response, "result") else [response]
+        for msg in messages:
+            if isinstance(msg, AIMessage) and isinstance(msg.response_metadata, dict):
+                msg.response_metadata.setdefault("timestamp", now)
+        return response
+
+    def _timestamping(
+        self, handler: Callable[[ModelRequest], ModelResponse]
+    ) -> Callable[[ModelRequest], ModelResponse]:
+        def wrapped(request: ModelRequest) -> ModelResponse:
+            return cast("ModelResponse", self._stamp_response(handler(request)))
+
+        return wrapped
+
+    def _atimestamping(
+        self, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
+    ) -> Callable[[ModelRequest], Awaitable[ModelResponse]]:
+        async def wrapped(request: ModelRequest) -> ModelResponse:
+            return cast("ModelResponse", self._stamp_response(await handler(request)))
+
+        return wrapped
+
     # ======================================================================
     # wrap_model_call — SYNC
     # ======================================================================
@@ -628,6 +662,7 @@ class CompactionMiddleware(AgentMiddleware):
         4. On ContextOverflowError: fallback to compaction
         5. Call handler with the (possibly compacted) messages
         """
+        handler = self._timestamping(handler)
         thread_id = self._get_thread_id()
         ts = self._get_thread_state(thread_id, request.messages)
 
@@ -669,6 +704,7 @@ class CompactionMiddleware(AgentMiddleware):
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
         """Async version of wrap_model_call."""
+        handler = self._atimestamping(handler)
         thread_id = self._get_thread_id()
         ts = self._get_thread_state(thread_id, request.messages)
 

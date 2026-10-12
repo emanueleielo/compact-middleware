@@ -319,3 +319,28 @@ def test_manual_compaction_is_not_immediately_repeated() -> None:
     assert len(summarizer.calls) == 1
     last_call = [m for m in agent_model.calls[-1] if not isinstance(m, SystemMessage)]
     assert "SUMMARY OF EARLIER WORK" in str(last_call[0].content)
+
+
+# ---------------------------------------------------------------------------
+# Time-based microcompaction needs response timestamps
+# ---------------------------------------------------------------------------
+
+
+def test_model_responses_are_timestamped_for_microcompaction() -> None:
+    from compact_middleware.microcompact import _get_last_assistant_timestamp
+
+    script = [_exec_pair(0), AIMessage(content="done")]
+    _, _, _, result = _run_agent(script, CompactionConfig(trigger=("tokens", 10**9)))
+    ai_messages = [m for m in result["messages"] if isinstance(m, AIMessage)]
+    assert ai_messages
+    for m in ai_messages:
+        assert "timestamp" in m.response_metadata
+    assert _get_last_assistant_timestamp(result["messages"]) is not None
+
+
+async def test_async_model_responses_are_timestamped() -> None:
+    agent_model = ScriptedModel(calls=[], script=[AIMessage(content="done")])
+    mw = CompactionMiddleware(model=ScriptedModel(), backend=MemoryBackend())
+    agent = create_agent(model=agent_model, tools=[execute], middleware=[mw])
+    result = await agent.ainvoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "a"}})
+    assert "timestamp" in result["messages"][-1].response_metadata
