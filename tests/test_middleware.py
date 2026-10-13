@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -344,3 +346,32 @@ async def test_async_model_responses_are_timestamped() -> None:
     agent = create_agent(model=agent_model, tools=[execute], middleware=[mw])
     result = await agent.ainvoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "a"}})
     assert "timestamp" in result["messages"][-1].response_metadata
+
+
+def test_microcompacted_results_stay_cleared_on_later_calls() -> None:
+    old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    history = [
+        HumanMessage("start"),
+        AIMessage(content="", tool_calls=[{"name": "read_file", "args": {"file_path": "/a"}, "id": "r0"}],
+                  response_metadata={"timestamp": old}),
+        ToolMessage(content="OLD RESULT 0", tool_call_id="r0"),
+        AIMessage(content="", tool_calls=[{"name": "read_file", "args": {"file_path": "/b"}, "id": "r1"}],
+                  response_metadata={"timestamp": old}),
+        ToolMessage(content="OLD RESULT 1", tool_call_id="r1"),
+        HumanMessage("continue"),
+    ]
+    cfg = CompactionConfig(
+        trigger=("tokens", 10**9),
+        collapse=CollapseConfig(enabled=False),
+        microcompact=MicrocompactConfig(keep_recent=1, compactable_tools={"read_file"}),
+    )
+    agent_model = ScriptedModel(calls=[], script=[_exec_pair(0), AIMessage(content="done")])
+    mw = CompactionMiddleware(model=ScriptedModel(), backend=MemoryBackend(), config=cfg)
+    agent = create_agent(model=agent_model, tools=[read_file, execute], middleware=[mw])
+    agent.invoke({"messages": history}, {"configurable": {"thread_id": "mc"}})
+
+    assert len(agent_model.calls) == 2
+    for call in agent_model.calls:
+        contents = [m.content for m in call if isinstance(m, ToolMessage)]
+        assert "OLD RESULT 0" not in contents
+        assert "OLD RESULT 1" in contents

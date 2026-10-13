@@ -134,6 +134,8 @@ def evaluate_time_based_trigger(
 def microcompact_messages(
     messages: list[AnyMessage],
     config: MicrocompactConfig,
+    *,
+    previously_cleared: set[str] | None = None,
 ) -> tuple[list[AnyMessage], MicrocompactEvent | None]:
     """Apply time-based microcompaction to messages.
 
@@ -144,21 +146,27 @@ def microcompact_messages(
     Args:
         messages: Current message history.
         config: Microcompact configuration.
+        previously_cleared: Tool-call IDs cleared by an earlier pass. They
+            are cleared again regardless of the current gap: the cleared
+            view is rebuilt on every call, and once a new assistant message
+            closes the gap the old results would otherwise reappear (busting
+            the prompt cache a second time and undoing the savings).
 
     Returns:
         Tuple of (possibly modified messages, event or None).
     """
+    if not config.enabled:
+        return messages, None
+
+    clear_set: set[str] = set(previously_cleared or ())
+    keep_set: set[str] = set()
+
     gap_minutes = evaluate_time_based_trigger(messages, config)
-    if gap_minutes is None:
-        return messages, None
-
-    compactable_ids = _collect_compactable_tool_ids(messages, config.compactable_tools)
-    if not compactable_ids:
-        return messages, None
-
-    keep_recent = max(1, config.keep_recent)
-    keep_set = set(compactable_ids[-keep_recent:])
-    clear_set = set(id_ for id_ in compactable_ids if id_ not in keep_set)
+    if gap_minutes is not None:
+        compactable_ids = _collect_compactable_tool_ids(messages, config.compactable_tools)
+        keep_recent = max(1, config.keep_recent)
+        keep_set = set(compactable_ids[-keep_recent:])
+        clear_set |= {id_ for id_ in compactable_ids if id_ not in keep_set}
 
     if not clear_set:
         return messages, None
@@ -183,6 +191,13 @@ def microcompact_messages(
 
     if tokens_saved == 0:
         return messages, None
+
+    if gap_minutes is None:
+        return result, MicrocompactEvent(
+            cleared_tool_ids=cleared_ids,
+            tokens_saved=tokens_saved,
+            trigger="previously_cleared",
+        )
 
     logger.info(
         "[TIME-BASED MC] gap %.0fmin > %.0fmin, cleared %d tool results (~%d tokens), kept last %d",

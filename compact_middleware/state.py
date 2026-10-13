@@ -45,7 +45,8 @@ class MicrocompactEvent(TypedDict):
     Attributes:
         cleared_tool_ids: IDs of tool results that were cleared.
         tokens_saved: Approximate tokens freed.
-        trigger: What triggered the microcompact ('time_based' or 'threshold').
+        trigger: What triggered the microcompact: ``'time_based'`` for a new
+            gap, ``'previously_cleared'`` when re-applying earlier clearing.
     """
 
     cleared_tool_ids: list[str]

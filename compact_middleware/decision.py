@@ -172,6 +172,7 @@ def evaluate(
     max_input_tokens: int | None,
     consecutive_failures: int = 0,
     usage_floor: int = 0,
+    cleared_tool_ids: set[str] | None = None,
 ) -> DecisionResult:
     """Run the multi-level decision cascade.
 
@@ -194,6 +195,8 @@ def evaluate(
         usage_floor: Index into ``messages`` before which API usage figures
             are stale (they predate the last compaction) and must not anchor
             the token count.
+        cleared_tool_ids: Tool results cleared by earlier microcompaction
+            passes, which stay cleared.
 
     Returns:
         DecisionResult with modified messages and metadata.
@@ -239,6 +242,7 @@ def evaluate(
     microcompacted, mc_event = microcompact_messages(
         current_messages,
         config.microcompact,
+        previously_cleared=cleared_tool_ids,
     )
     if mc_event is not None:
         current_messages = microcompacted

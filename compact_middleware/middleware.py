@@ -24,7 +24,7 @@ import re
 import threading
 import uuid
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -133,6 +133,9 @@ class _ThreadCompactionState:
 
     failures: int = 0
     """Consecutive auto-compaction failures (circuit breaker)."""
+
+    cleared_tool_ids: set[str] = field(default_factory=set)
+    """Tool results already cleared by microcompaction (kept cleared)."""
 
 
 # ---------------------------------------------------------------------------
@@ -676,7 +679,11 @@ class CompactionMiddleware(AgentMiddleware):
             self._max_input_tokens,
             ts.failures,
             usage_floor=self._usage_floor(ts.event),
+            cleared_tool_ids=ts.cleared_tool_ids,
         )
+        if decision.microcompact_event is not None:
+            with self._lock:
+                ts.cleared_tool_ids.update(decision.microcompact_event["cleared_tool_ids"])
 
         # No full compaction needed — try the call with lightweight fixes
         if not decision.needs_full_compaction and not decision.needs_partial_compaction:
@@ -718,7 +725,11 @@ class CompactionMiddleware(AgentMiddleware):
             self._max_input_tokens,
             ts.failures,
             usage_floor=self._usage_floor(ts.event),
+            cleared_tool_ids=ts.cleared_tool_ids,
         )
+        if decision.microcompact_event is not None:
+            with self._lock:
+                ts.cleared_tool_ids.update(decision.microcompact_event["cleared_tool_ids"])
 
         if not decision.needs_full_compaction and not decision.needs_partial_compaction:
             try:
