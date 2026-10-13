@@ -166,7 +166,9 @@ def _tool_ids(messages: list[BaseMessage]) -> set[str]:
 def test_collapse_does_not_corrupt_state_cutoff() -> None:
     script = [_read(i) for i in range(4)] + [_exec_pair(i) for i in range(8)]
     script.append(AIMessage(content="done"))
-    cfg = CompactionConfig(trigger=("messages", 12), keep=("messages", 4))
+    cfg = CompactionConfig(
+        trigger=("messages", 12), keep=("messages", 4), collapse=CollapseConfig(keep_recent=0)
+    )
     mw, agent_model, summarizer, result = _run_agent(script, cfg)
 
     assert len(summarizer.calls) >= 2
@@ -190,7 +192,9 @@ def test_transcript_contains_unprocessed_messages() -> None:
     script = [_read(i) for i in range(4)] + [_exec_pair(i) for i in range(4)]
     script.append(AIMessage(content="done"))
     backend = MemoryBackend()
-    cfg = CompactionConfig(trigger=("messages", 12), keep=("messages", 4))
+    cfg = CompactionConfig(
+        trigger=("messages", 12), keep=("messages", 4), collapse=CollapseConfig(keep_recent=0)
+    )
     _, _, summarizer, _ = _run_agent(script, cfg, backend=backend)
 
     assert summarizer.calls
@@ -375,3 +379,12 @@ def test_microcompacted_results_stay_cleared_on_later_calls() -> None:
         contents = [m.content for m in call if isinstance(m, ToolMessage)]
         assert "OLD RESULT 0" not in contents
         assert "OLD RESULT 1" in contents
+
+
+def test_model_sees_its_recent_reads() -> None:
+    """Regression: with default settings each read used to hide the previous one."""
+    script = [_read(i) for i in range(5)] + [AIMessage(content="done")]
+    _, agent_model, _, _ = _run_agent(script, CompactionConfig(trigger=("tokens", 10**9)))
+    last_view = agent_model.calls[-1]
+    for i in range(5):
+        assert any(isinstance(m, ToolMessage) and m.content == f"CONTENT OF /f{i}" for m in last_view)

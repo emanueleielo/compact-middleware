@@ -160,6 +160,25 @@ def _find_collapsible_groups(
     return groups
 
 
+def _protect_recent(
+    groups: list[tuple[int, int]],
+    limit: int,
+    min_group_size: int,
+) -> list[tuple[int, int]]:
+    """Clip groups so none reaches into ``messages[limit:]``.
+
+    Groups are sequences of (AIMessage, ToolMessage) pairs, so clipping keeps
+    whole pairs and drops groups that become smaller than ``min_group_size``.
+    """
+    kept: list[tuple[int, int]] = []
+    for start, end in groups:
+        if end > limit:
+            end = start + 2 * (max(0, limit - start) // 2)
+        if (end - start) // 2 >= min_group_size:
+            kept.append((start, end))
+    return kept
+
+
 def _build_collapse_badge(messages: list[AnyMessage], start: int, end: int) -> str:
     """Build a badge string summarizing a collapsed group.
 
@@ -221,6 +240,7 @@ def collapse_messages_with_index(
         return messages, None, None
 
     groups = _find_collapsible_groups(messages, config.collapse_tools, config.min_group_size)
+    groups = _protect_recent(groups, len(messages) - config.keep_recent, config.min_group_size)
 
     if not groups:
         return messages, None, None

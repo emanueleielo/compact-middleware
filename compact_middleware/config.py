@@ -105,6 +105,20 @@ class CollapseConfig:
     })
     """Tool names eligible for collapse grouping."""
 
+    keep_recent: int = 20
+    """Never collapse tool calls within the last N messages.
+
+    Collapsing replaces tool results with a badge, so collapsing the
+    current working set made the model lose files it had just read (and
+    re-read them in a loop). Set to 0 to collapse everything.
+    """
+
+    def __post_init__(self) -> None:
+        if self.keep_recent < 0:
+            raise ValueError("collapse.keep_recent must be >= 0")
+        if self.min_group_size < 1:
+            raise ValueError("collapse.min_group_size must be >= 1")
+
 
 @dataclass
 class RestorationConfig:
