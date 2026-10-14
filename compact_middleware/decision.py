@@ -29,7 +29,7 @@ from compact_middleware.collapse import collapse_messages_with_index
 from compact_middleware.config import CompactionConfig, ContextSize
 from compact_middleware.microcompact import microcompact_messages
 from compact_middleware.state import CollapseEvent, MicrocompactEvent
-from compact_middleware.tokens import token_count_with_estimation
+from compact_middleware.tokens import enforce_message_budget, token_count_with_estimation
 from compact_middleware.truncation import truncate_args
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,8 @@ class DecisionResult:
     collapse_event: CollapseEvent | None = None
     microcompact_event: MicrocompactEvent | None = None
     args_truncated: bool = False
+    budget_enforced: bool = False
+    """Whether oversized tool results were cut to the configured budgets."""
     needs_full_compaction: bool = False
     needs_partial_compaction: bool = False
     source_indices: list[int] | None = None
@@ -211,10 +213,21 @@ def evaluate(
     collapse_event = None
     microcompact_event = None
     args_truncated = False
+    budget_enforced = False
 
     # ------------------------------------------------------------------
     # Lightweight levels — always run (each has its own internal triggers)
     # ------------------------------------------------------------------
+
+    # Level 0: Per-tool / per-turn tool result budgets
+    budgeted = enforce_message_budget(
+        current_messages,
+        per_message_chars=config.token_budget.per_message_chars,
+        per_tool_chars=config.token_budget.per_tool_chars,
+    )
+    if any(a is not b for a, b in zip(budgeted, current_messages, strict=True)):
+        current_messages = budgeted
+        budget_enforced = True
 
     # Level 1: Collapse consecutive read/search groups
     source_indices: list[int] | None = None
@@ -274,6 +287,7 @@ def evaluate(
             collapse_event=collapse_event,
             microcompact_event=microcompact_event,
             args_truncated=args_truncated,
+            budget_enforced=budget_enforced,
             source_indices=source_indices,
         )
 
@@ -300,6 +314,7 @@ def evaluate(
         collapse_event=collapse_event,
         microcompact_event=microcompact_event,
         args_truncated=args_truncated,
+        budget_enforced=budget_enforced,
         needs_full_compaction=needs_full,
         needs_partial_compaction=needs_partial,
         source_indices=source_indices,

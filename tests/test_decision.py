@@ -151,3 +151,34 @@ def test_strip_images() -> None:
     assert result[0].content[0]["type"] == "text"
     # Second message unchanged
     assert result[1].content == "plain text"
+
+
+def test_evaluate_enforces_tool_result_budget() -> None:
+    """TokenBudgetConfig used to be documented but never applied."""
+    from compact_middleware.config import TokenBudgetConfig
+
+    msgs = [
+        HumanMessage(content="start"),
+        AIMessage(content="", tool_calls=[{"name": "execute", "args": {}, "id": "tc1"}]),
+        ToolMessage(content="x" * 5_000, tool_call_id="tc1"),
+    ]
+    config = CompactionConfig(
+        trigger=("tokens", 10**9), token_budget=TokenBudgetConfig(per_tool_chars=1_000)
+    )
+    result = evaluate(msgs, None, None, config, None)
+    assert result.budget_enforced
+    assert len(result.messages[2].content) < 1_200
+    assert result.messages[0] is msgs[0]
+    # Input is not mutated.
+    assert len(msgs[2].content) == 5_000
+
+
+def test_evaluate_budget_noop_for_small_results() -> None:
+    msgs = [
+        HumanMessage(content="start"),
+        AIMessage(content="", tool_calls=[{"name": "execute", "args": {}, "id": "tc1"}]),
+        ToolMessage(content="small", tool_call_id="tc1"),
+    ]
+    result = evaluate(msgs, None, None, CompactionConfig(trigger=("tokens", 10**9)), None)
+    assert not result.budget_enforced
+    assert result.messages[2] is msgs[2]
