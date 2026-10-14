@@ -15,7 +15,15 @@ from typing import TYPE_CHECKING
 
 from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 
+try:
+    from langchain_core.exceptions import ContextOverflowError
+except ImportError:  # older langchain-core
+
+    class ContextOverflowError(Exception):  # type: ignore[no-redef]
+        pass
+
 from compact_middleware.config import CompactionConfig
+from compact_middleware.decision import truncate_head_for_ptl_retry
 from compact_middleware.prompts import (
     format_compact_summary,
     get_compact_prompt,
@@ -58,10 +66,83 @@ def _build_summarization_messages(
     ]
 
 
+_PTL_MARKERS = (
+    "prompt is too long",
+    "context length",
+    "context_length_exceeded",
+    "maximum context",
+    "too many tokens",
+    "input is too long",
+)
+
+_PTL_OMITTED_NOTE = (
+    "[Earlier messages were omitted because the conversation was too long to "
+    "summarize in one request.]"
+)
+
+
+def _is_prompt_too_long(exc: BaseException) -> bool:
+    if isinstance(exc, ContextOverflowError):
+        return True
+    text = str(exc).lower()
+    return any(marker in text for marker in _PTL_MARKERS)
+
+
+def _next_ptl_attempt(
+    messages: list[AnyMessage],
+    exc: BaseException,
+    attempt: int,
+    max_retries: int,
+) -> list[AnyMessage]:
+    """Return a head-truncated retry input, or re-raise ``exc``.
+
+    Ports Claude Code's prompt-too-long recovery for the summarization call
+    itself: drop the oldest part of the history (respecting tool-call
+    boundaries) and try again, up to ``max_retries`` times.
+    """
+    if attempt >= max_retries or not _is_prompt_too_long(exc):
+        raise exc
+    body = [m for m in messages if not (isinstance(m, HumanMessage) and m.content == _PTL_OMITTED_NOTE)]
+    truncated = truncate_head_for_ptl_retry(body)
+    if not truncated or len(truncated) >= len(body):
+        raise exc
+    logger.warning(
+        "Summarization prompt too long; retrying without the oldest %d messages (attempt %d/%d)",
+        len(body) - len(truncated),
+        attempt + 1,
+        max_retries,
+    )
+    return [HumanMessage(content=_PTL_OMITTED_NOTE), *truncated]
+
+
+def _summarize(model: BaseChatModel, messages: list[AnyMessage], prompt: str, max_retries: int) -> str:
+    attempt = 0
+    while True:
+        try:
+            response = model.invoke(_build_summarization_messages(messages, prompt))
+            return _extract_text(response)
+        except Exception as exc:
+            messages = _next_ptl_attempt(messages, exc, attempt, max_retries)
+            attempt += 1
+
+
+async def _asummarize(model: BaseChatModel, messages: list[AnyMessage], prompt: str, max_retries: int) -> str:
+    attempt = 0
+    while True:
+        try:
+            response = await model.ainvoke(_build_summarization_messages(messages, prompt))
+            return _extract_text(response)
+        except Exception as exc:
+            messages = _next_ptl_attempt(messages, exc, attempt, max_retries)
+            attempt += 1
+
+
 def generate_summary(
     model: BaseChatModel,
     messages_to_summarize: list[AnyMessage],
     custom_instructions: str | None = None,
+    *,
+    ptl_max_retries: int = 0,
 ) -> str:
     """Generate a full conversation summary using the 9-section prompt.
 
@@ -69,28 +150,25 @@ def generate_summary(
         model: LLM to use for summarization.
         messages_to_summarize: Messages to summarize.
         custom_instructions: Optional extra instructions.
+        ptl_max_retries: Retries with head truncation on prompt-too-long.
 
     Returns:
         Raw summary string (including ``<analysis>`` and ``<summary>`` tags).
     """
     prompt = get_compact_prompt(custom_instructions)
-    llm_messages = _build_summarization_messages(messages_to_summarize, prompt)
-
-    response = model.invoke(llm_messages)
-    return _extract_text(response)
+    return _summarize(model, messages_to_summarize, prompt, ptl_max_retries)
 
 
 async def agenerate_summary(
     model: BaseChatModel,
     messages_to_summarize: list[AnyMessage],
     custom_instructions: str | None = None,
+    *,
+    ptl_max_retries: int = 0,
 ) -> str:
     """Async version of ``generate_summary``."""
     prompt = get_compact_prompt(custom_instructions)
-    llm_messages = _build_summarization_messages(messages_to_summarize, prompt)
-
-    response = await model.ainvoke(llm_messages)
-    return _extract_text(response)
+    return await _asummarize(model, messages_to_summarize, prompt, ptl_max_retries)
 
 
 def generate_partial_summary(
@@ -98,6 +176,8 @@ def generate_partial_summary(
     messages_to_summarize: list[AnyMessage],
     direction: str = "from",
     custom_instructions: str | None = None,
+    *,
+    ptl_max_retries: int = 0,
 ) -> str:
     """Generate a partial summary (for partial compaction).
 
@@ -107,15 +187,13 @@ def generate_partial_summary(
         direction: ``'from'`` = summarize recent messages after retained prefix.
                    ``'up_to'`` = summarize prefix before retained recent messages.
         custom_instructions: Optional extra instructions.
+        ptl_max_retries: Retries with head truncation on prompt-too-long.
 
     Returns:
         Raw summary string.
     """
     prompt = get_partial_compact_prompt(custom_instructions, direction)
-    llm_messages = _build_summarization_messages(messages_to_summarize, prompt)
-
-    response = model.invoke(llm_messages)
-    return _extract_text(response)
+    return _summarize(model, messages_to_summarize, prompt, ptl_max_retries)
 
 
 async def agenerate_partial_summary(
@@ -123,13 +201,12 @@ async def agenerate_partial_summary(
     messages_to_summarize: list[AnyMessage],
     direction: str = "from",
     custom_instructions: str | None = None,
+    *,
+    ptl_max_retries: int = 0,
 ) -> str:
     """Async version of ``generate_partial_summary``."""
     prompt = get_partial_compact_prompt(custom_instructions, direction)
-    llm_messages = _build_summarization_messages(messages_to_summarize, prompt)
-
-    response = await model.ainvoke(llm_messages)
-    return _extract_text(response)
+    return await _asummarize(model, messages_to_summarize, prompt, ptl_max_retries)
 
 
 def _extract_text(response: BaseMessage) -> str:
@@ -179,7 +256,9 @@ def compact_conversation(
     to_summarize = messages[:cutoff_index]
     preserved = messages[cutoff_index:]
 
-    summary = generate_summary(model, to_summarize, config.custom_instructions)
+    summary = generate_summary(
+        model, to_summarize, config.custom_instructions, ptl_max_retries=config.ptl_max_retries
+    )
     formatted = format_compact_summary(summary)
 
     # Build continuation message
@@ -209,7 +288,9 @@ async def acompact_conversation(
     to_summarize = messages[:cutoff_index]
     preserved = messages[cutoff_index:]
 
-    summary = await agenerate_summary(model, to_summarize, config.custom_instructions)
+    summary = await agenerate_summary(
+        model, to_summarize, config.custom_instructions, ptl_max_retries=config.ptl_max_retries
+    )
     formatted = format_compact_summary(summary)
 
     user_msg_content = get_compact_user_summary_message(
@@ -266,6 +347,7 @@ def partial_compact_conversation(
 
     summary = generate_partial_summary(
         model, to_summarize, direction, config.custom_instructions,
+        ptl_max_retries=config.ptl_max_retries,
     )
     formatted = format_compact_summary(summary)
 
@@ -306,6 +388,7 @@ async def apartial_compact_conversation(
 
     summary = await agenerate_partial_summary(
         model, to_summarize, direction, config.custom_instructions,
+        ptl_max_retries=config.ptl_max_retries,
     )
     formatted = format_compact_summary(summary)
 
