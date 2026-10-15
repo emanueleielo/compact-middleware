@@ -67,6 +67,33 @@ def _extract_recent_file_reads(
     return paths
 
 
+def _read_result_text(result: Any) -> str | None:
+    """Extract file text from a backend ``read()`` result, or ``None``.
+
+    Handles the DeepAgents ``ReadResult`` (``error`` / ``file_data``),
+    older backends that return a plain string (``"Error: ..."`` on failure),
+    and objects exposing ``content``. Anything else -- including binary
+    (base64) files -- is skipped rather than stringified, so a dataclass
+    ``repr`` never ends up in the model's context.
+    """
+    if result is None:
+        return None
+    if isinstance(result, str):
+        return None if result.startswith("Error:") else result
+    if getattr(result, "error", None):
+        return None
+    file_data = getattr(result, "file_data", None)
+    if isinstance(file_data, dict):
+        if file_data.get("encoding", "utf-8") != "utf-8":
+            return None
+        content = file_data.get("content")
+        return content if isinstance(content, str) else None
+    content = getattr(result, "content", None)
+    if isinstance(content, bytes):
+        return content.decode("utf-8", errors="replace")
+    return content if isinstance(content, str) else None
+
+
 def restore_files(
     backend: BackendProtocol,
     messages_before_compaction: list[AnyMessage],
@@ -96,14 +123,9 @@ def restore_files(
         if total_chars >= config.file_budget_chars:
             break
         try:
-            result = backend.read(path)
-            if result is None or getattr(result, "error", None):
-                continue
-            content = getattr(result, "content", None)
+            content = _read_result_text(backend.read(path))
             if content is None:
-                content = str(result)
-            if isinstance(content, bytes):
-                content = content.decode("utf-8", errors="replace")
+                continue
             # Truncate per-file
             if len(content) > config.per_file_chars:
                 content = content[: config.per_file_chars] + "\n... [truncated]"
@@ -139,14 +161,9 @@ async def arestore_files(
         if total_chars >= config.file_budget_chars:
             break
         try:
-            result = await backend.aread(path)
-            if result is None or getattr(result, "error", None):
-                continue
-            content = getattr(result, "content", None)
+            content = _read_result_text(await backend.aread(path))
             if content is None:
-                content = str(result)
-            if isinstance(content, bytes):
-                content = content.decode("utf-8", errors="replace")
+                continue
             if len(content) > config.per_file_chars:
                 content = content[: config.per_file_chars] + "\n... [truncated]"
             total_chars += len(content)

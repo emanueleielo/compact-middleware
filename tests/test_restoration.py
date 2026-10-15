@@ -1,0 +1,69 @@
+"""Tests for post-compaction restoration."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
+
+from compact_middleware.config import RestorationConfig
+from compact_middleware.restoration import (
+    abuild_restoration_context,
+    build_restoration_context,
+    restore_files,
+)
+
+from .fakes import MemoryBackend
+
+
+def _reads(*paths: str) -> list[AnyMessage]:
+    msgs: list[AnyMessage] = []
+    for i, p in enumerate(paths):
+        msgs.append(AIMessage(content="", tool_calls=[{"name": "read_file", "args": {"file_path": p}, "id": f"r{i}"}]))
+        msgs.append(ToolMessage(content="...", tool_call_id=f"r{i}"))
+    return msgs
+
+
+def test_restores_file_content_from_read_result() -> None:
+    backend = MemoryBackend({"/src/app.py": "print('hello')\n"})
+    out = restore_files(backend, _reads("/src/app.py"), RestorationConfig())
+    assert "print('hello')" in out
+    assert "ReadResult" not in out and "file_data" not in out and "namespace" not in out
+
+
+def test_missing_and_binary_files_are_skipped() -> None:
+    class Backend(MemoryBackend):
+        def read(self, file_path: str, offset: int = 0, limit: int = 2000) -> object:
+            if file_path == "/img.png":
+                return SimpleNamespace(error=None, file_data={"content": "iVBORw0K", "encoding": "base64"})
+            if file_path == "/legacy.txt":
+                return "Error: File '/legacy.txt' not found"
+            return super().read(file_path, offset, limit)
+
+    out = restore_files(Backend(), _reads("/missing.py", "/img.png", "/legacy.txt"), RestorationConfig())
+    assert out == ""
+
+
+def test_plain_string_backends_still_work() -> None:
+    class Backend(MemoryBackend):
+        def read(self, file_path: str, offset: int = 0, limit: int = 2000) -> object:
+            return "     1\tline one"
+
+    out = restore_files(Backend(), _reads("/a.txt"), RestorationConfig())
+    assert "line one" in out
+
+
+def test_real_deepagents_filesystem_backend(tmp_path: pytest.TempPathFactory) -> None:
+    fs = pytest.importorskip("deepagents.backends")
+    (tmp_path / "notes.md").write_text("restored body\n")  # type: ignore[operator]
+    backend = fs.FilesystemBackend(root_dir=str(tmp_path), virtual_mode=True)
+    out = build_restoration_context(backend, _reads("/notes.md"), {}, RestorationConfig())
+    assert "restored body" in out
+    assert "ReadResult(" not in out
+
+
+async def test_async_restoration_uses_same_parsing() -> None:
+    backend = MemoryBackend({"/a.py": "x = 1\n"})
+    out = await abuild_restoration_context(backend, _reads("/a.py"), {}, RestorationConfig())
+    assert "x = 1" in out
