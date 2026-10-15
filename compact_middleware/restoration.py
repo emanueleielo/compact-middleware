@@ -258,9 +258,10 @@ def build_restoration_context(
         if file_section:
             parts.append(file_section)
 
-    plan_section = restore_plan(state)
-    if plan_section:
-        parts.append(plan_section)
+    if config.enabled and config.restore_plans:
+        plan_section = restore_plan(state)
+        if plan_section:
+            parts.append(plan_section)
 
     return "".join(parts)
 
@@ -279,8 +280,9 @@ async def abuild_restoration_context(
         if file_section:
             parts.append(file_section)
 
-    plan_section = restore_plan(state)
-    if plan_section:
-        parts.append(plan_section)
+    if config.enabled and config.restore_plans:
+        plan_section = restore_plan(state)
+        if plan_section:
+            parts.append(plan_section)
 
     return "".join(parts)

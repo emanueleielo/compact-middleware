@@ -67,3 +67,17 @@ async def test_async_restoration_uses_same_parsing() -> None:
     backend = MemoryBackend({"/a.py": "x = 1\n"})
     out = await abuild_restoration_context(backend, _reads("/a.py"), {}, RestorationConfig())
     assert "x = 1" in out
+
+
+@pytest.mark.parametrize(
+    "config",
+    [RestorationConfig(restore_plans=False), RestorationConfig(enabled=False)],
+)
+def test_plan_restoration_respects_config(config: RestorationConfig) -> None:
+    state = {"plan": ["step one", "step two"]}
+    assert build_restoration_context(None, [], state, config) == ""
+
+
+def test_plan_restored_by_default() -> None:
+    out = build_restoration_context(None, [], {"plan": ["step one"]}, RestorationConfig())
+    assert "step one" in out
