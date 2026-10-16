@@ -81,3 +81,18 @@ def test_plan_restoration_respects_config(config: RestorationConfig) -> None:
 def test_plan_restored_by_default() -> None:
     out = build_restoration_context(None, [], {"plan": ["step one"]}, RestorationConfig())
     assert "step one" in out
+
+
+def test_deepagents_todos_are_restored() -> None:
+    state = {
+        "todos": [
+            {"content": "Write migration", "status": "completed"},
+            {"content": "Update API handlers", "status": "in_progress"},
+            {"content": "Add tests", "status": "pending"},
+        ]
+    }
+    out = build_restoration_context(None, [], state, RestorationConfig())
+    assert "- [x] Write migration" in out
+    assert "- [ ] Update API handlers (in progress)" in out
+    assert "- [ ] Add tests" in out
+    assert "{'content'" not in out

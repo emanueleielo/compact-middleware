@@ -193,8 +193,14 @@ def restore_plan(state: dict[str, Any]) -> str:
     Returns:
         Plan restoration section, or empty string.
     """
-    # Check common plan state keys
-    plan = state.get("_plan") or state.get("plan") or state.get("_active_plan")
+    # ``todos`` is where DeepAgents / LangChain's TodoListMiddleware
+    # (``write_todos``) keeps the plan; the other keys are generic fallbacks.
+    plan = (
+        state.get("todos")
+        or state.get("_plan")
+        or state.get("plan")
+        or state.get("_active_plan")
+    )
     if not plan:
         return ""
 
@@ -203,7 +209,7 @@ def restore_plan(state: dict[str, Any]) -> str:
     elif isinstance(plan, dict):
         plan_text = _format_plan_dict(plan)
     elif isinstance(plan, list):
-        plan_text = "\n".join(f"- {item}" for item in plan)
+        plan_text = "\n".join(_format_plan_item(item) for item in plan)
     else:
         return ""
 
@@ -211,6 +217,17 @@ def restore_plan(state: dict[str, Any]) -> str:
         return ""
 
     return f"\n\n## Active Plan (restored after compaction)\n\n{plan_text}"
+
+
+def _format_plan_item(item: Any) -> str:
+    """Format one plan entry (a string or a todo dict) as a bullet."""
+    if isinstance(item, dict):
+        text = item.get("content", item.get("description", item.get("text", "")))
+        status = item.get("status", "pending")
+        marker = "[x]" if status == "completed" else "[ ]"
+        suffix = " (in progress)" if status == "in_progress" else ""
+        return f"- {marker} {text}{suffix}"
+    return f"- {item}"
 
 
 def _format_plan_dict(plan: dict[str, Any]) -> str:
