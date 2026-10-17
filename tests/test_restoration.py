@@ -116,3 +116,11 @@ def test_restored_path_is_single_line() -> None:
     backend = MemoryBackend({path: "x"})
     out = restore_files(backend, _reads(path), RestorationConfig())
     assert "\n## Injected heading" not in out
+
+
+def test_total_file_budget_is_a_hard_cap() -> None:
+    backend = MemoryBackend({f"/f{i}": "Q" * 4_000 for i in range(3)})
+    config = RestorationConfig(per_file_chars=4_000, file_budget_chars=6_000)
+    out = restore_files(backend, _reads("/f0", "/f1", "/f2"), config)
+    assert out.count("Q") == 6_000
+    assert "[truncated]" in out

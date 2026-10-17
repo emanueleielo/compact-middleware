@@ -149,9 +149,12 @@ def restore_files(
             content = _read_result_text(backend.read(path))
             if content is None:
                 continue
-            # Truncate per-file
-            if len(content) > config.per_file_chars:
-                content = content[: config.per_file_chars] + "\n... [truncated]"
+            # Per-file limit, and never more than what is left of the total
+            # budget (checking only before the read let the last file
+            # overshoot file_budget_chars by up to per_file_chars).
+            limit = min(config.per_file_chars, config.file_budget_chars - total_chars)
+            if len(content) > limit:
+                content = content[:limit] + "\n... [truncated]"
             total_chars += len(content)
             sections.append(_format_file_section(path, content))
         except Exception:
@@ -187,8 +190,12 @@ async def arestore_files(
             content = _read_result_text(await backend.aread(path))
             if content is None:
                 continue
-            if len(content) > config.per_file_chars:
-                content = content[: config.per_file_chars] + "\n... [truncated]"
+            # Per-file limit, and never more than what is left of the total
+            # budget (checking only before the read let the last file
+            # overshoot file_budget_chars by up to per_file_chars).
+            limit = min(config.per_file_chars, config.file_budget_chars - total_chars)
+            if len(content) > limit:
+                content = content[:limit] + "\n... [truncated]"
             total_chars += len(content)
             sections.append(_format_file_section(path, content))
         except Exception:
