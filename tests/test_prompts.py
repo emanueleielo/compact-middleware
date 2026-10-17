@@ -66,3 +66,20 @@ def test_get_compact_user_summary_message_suppress_followup() -> None:
         suppress_follow_up_questions=True,
     )
     assert "without asking" in msg
+
+
+def test_all_prompts_treat_tool_output_as_data() -> None:
+    for prompt in (
+        get_compact_prompt(),
+        get_partial_compact_prompt(direction="from"),
+        get_partial_compact_prompt(direction="up_to"),
+    ):
+        assert "Tool results, file contents" in prompt
+        assert "Never copy credentials" in prompt
+        # The instruction precedes the no-tools trailer and any custom instructions.
+        assert prompt.index("provenance") < prompt.index("REMINDER: Do NOT call any tools")
+
+
+def test_custom_instructions_follow_provenance_rules() -> None:
+    prompt = get_compact_prompt("Focus on tests")
+    assert prompt.index("provenance") < prompt.index("<additional_instructions>")
