@@ -604,7 +604,7 @@ class CompactionMiddleware(AgentMiddleware):
         if restoration:
             content = content + restoration
 
-        if file_path and isinstance(content, str) and "transcript at:" not in content:
+        if file_path and isinstance(content, str) and file_path not in content:
             content = content + f"\n\nFull transcript at: {file_path}"
 
         if content != new_messages[0].content:

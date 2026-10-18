@@ -388,3 +388,13 @@ def test_model_sees_its_recent_reads() -> None:
     last_view = agent_model.calls[-1]
     for i in range(5):
         assert any(isinstance(m, ToolMessage) and m.content == f"CONTENT OF /f{i}" for m in last_view)
+
+
+def test_transcript_path_added_even_if_summary_mentions_a_transcript() -> None:
+    summary = HumanMessage(
+        content="Summary: the user asked to save the transcript at: /tmp/notes.md",
+        additional_kwargs={"lc_source": "compaction"},
+    )
+    out = CompactionMiddleware._enrich_summary([summary], "", "/conversation_history/t1.md")
+    assert "/conversation_history/t1.md" in out[0].content
+    assert out[0].additional_kwargs == {"lc_source": "compaction"}
