@@ -398,3 +398,60 @@ def test_transcript_path_added_even_if_summary_mentions_a_transcript() -> None:
     out = CompactionMiddleware._enrich_summary([summary], "", "/conversation_history/t1.md")
     assert "/conversation_history/t1.md" in out[0].content
     assert out[0].additional_kwargs == {"lc_source": "compaction"}
+
+
+# ---------------------------------------------------------------------------
+# Async paths
+# ---------------------------------------------------------------------------
+
+
+async def test_async_auto_compaction_end_to_end() -> None:
+    script = [_read(i) for i in range(4)] + [_exec_pair(i) for i in range(6)]
+    script.append(AIMessage(content="done"))
+    backend = MemoryBackend({f"/f{i}": f"file {i} body" for i in range(4)})
+    summarizer = ScriptedModel(calls=[], script=[])
+    agent_model = ScriptedModel(calls=[], script=script)
+    cfg = CompactionConfig(
+        trigger=("messages", 12), keep=("messages", 4), collapse=CollapseConfig(keep_recent=0)
+    )
+    mw = CompactionMiddleware(model=summarizer, backend=backend, config=cfg)
+    agent = create_agent(model=agent_model, tools=[read_file, execute], middleware=[mw])
+    await agent.ainvoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "async"}})
+
+    assert len(summarizer.calls) >= 2
+    seen: set[str] = set()
+    for call in summarizer.calls:
+        assert _orphans(call) == []
+        ids = _tool_ids(call[2:-1])
+        assert not (ids & seen)
+        seen |= ids
+    for call in agent_model.calls:
+        assert _orphans(call) == []
+    transcript = backend.files["/conversation_history/async.md"]
+    assert "CONTENT OF /f0" in transcript
+    first_compacted_view = next(c for c in agent_model.calls if "SUMMARY OF EARLIER WORK" in str(c[0].content))
+    assert "file 3 body" in str(first_compacted_view[0].content)  # restored file
+
+
+async def test_async_manual_compaction_tool() -> None:
+    script = [_with_usage(_exec_pair(i), 20_000 * (i + 1)) for i in range(4)]
+    script.append(
+        _with_usage(
+            AIMessage(content="", tool_calls=[{"name": "compact_conversation", "args": {}, "id": "c1"}]),
+            100_000,
+        )
+    )
+    script.append(AIMessage(content="done"))
+    summarizer = ScriptedModel(calls=[], script=[])
+    agent_model = ScriptedModel(calls=[], script=script)
+    cfg = CompactionConfig(trigger=("tokens", 100_000), keep=("messages", 2))
+    mw = CompactionMiddleware(model=summarizer, backend=MemoryBackend(), config=cfg)
+    agent = create_agent(model=agent_model, tools=[execute], middleware=[mw, CompactionToolMiddleware(mw)])
+    result = await agent.ainvoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "t"}})
+
+    reply = [m for m in result["messages"] if isinstance(m, ToolMessage) and m.tool_call_id == "c1"][0]
+    assert "Conversation compacted" in reply.content
+    assert len(summarizer.calls) == 1
+    last_call = [m for m in agent_model.calls[-1] if not isinstance(m, SystemMessage)]
+    assert "SUMMARY OF EARLIER WORK" in str(last_call[0].content)
+    assert _orphans(last_call) == []
