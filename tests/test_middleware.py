@@ -455,3 +455,19 @@ async def test_async_manual_compaction_tool() -> None:
     last_call = [m for m in agent_model.calls[-1] if not isinstance(m, SystemMessage)]
     assert "SUMMARY OF EARLIER WORK" in str(last_call[0].content)
     assert _orphans(last_call) == []
+
+
+def test_context_overflow_triggers_reactive_compaction() -> None:
+    from langchain_core.exceptions import ContextOverflowError
+
+    script: list = [_exec_pair(i) for i in range(4)]
+    script += [ContextOverflowError("prompt is too long"), AIMessage(content="done")]
+    cfg = CompactionConfig(trigger=("tokens", 10**9), keep=("messages", 3))
+    mw, agent_model, summarizer, result = _run_agent(script, cfg)
+
+    assert len(summarizer.calls) == 1
+    assert result["messages"][-1].content == "done"
+    retry_view = agent_model.calls[-1]
+    assert "SUMMARY OF EARLIER WORK" in str(retry_view[0].content)
+    assert _orphans(retry_view) == []
+    assert mw._thread_states["t1"].event["strategy"] == "full"
