@@ -137,10 +137,10 @@ class RestorationConfig:
     """Max characters per restored file."""
 
     skill_budget_chars: int = 25_000
-    """Total character budget for skill restoration."""
+    """Reserved for skill restoration (not implemented yet; currently unused)."""
 
     per_skill_chars: int = 5_000
-    """Max characters per restored skill."""
+    """Reserved for skill restoration (not implemented yet; currently unused)."""
 
     restore_plans: bool = True
     """Whether to restore active plan state after compaction."""

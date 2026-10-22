@@ -4,8 +4,7 @@ After compaction strips old messages, critical context is lost. This module
 restores it by appending to the summary message:
 
 - **File restoration**: re-reads the top N most recently accessed files
-- **Plan restoration**: re-attaches the active plan state
-- **Skill restoration**: re-attaches active skill descriptions
+- **Plan restoration**: re-attaches the active plan state (DeepAgents todos)
 
 Ports Claude Code's post-compact restoration from ``compact.ts`` lines 1415–1560.
 """

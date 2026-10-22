@@ -6,9 +6,9 @@ middleware architecture of DeepAgents. Drop-in replacement for the built-in
 
 - 9-section structured summarization prompts
 - Microcompaction (time-based tool result clearing)
-- Message collapsing (read/search grouping, duplicate detection)
+- Message collapsing (read/search grouping)
 - Multi-level decision cascade (collapse → truncate → micro → full/partial)
-- Post-compaction file/plan/skill restoration
+- Post-compaction file/plan restoration
 - Circuit breaker and PTL error recovery
 - Partial compaction (earlier/later direction)
 - Type-aware token estimation

@@ -67,7 +67,9 @@ flowchart TD
     style G fill:#e63946,color:#fff
 ```
 
-> Levels 1-3 are **free** (no LLM call) and run unconditionally — each has its own internal trigger (group size, arg length, time gap). Only level 4 is gated by the global token threshold.
+> Levels 1-3 are **free** (no LLM call) and run unconditionally — each has its own internal trigger (group size, arg length, time gap). Only level 4 is gated by the global token threshold. Oversized tool results are also capped to the [token budgets](#token-budgets) on every turn.
+>
+> The lightweight levels only change the view sent to the model; the LangGraph message history itself is never rewritten.
 
 ---
 
@@ -77,6 +79,9 @@ flowchart TD
 
 ```bash
 pip install compact-middleware
+
+# With DeepAgents (create_deep_agent, backends)
+pip install "compact-middleware[deepagents]"
 
 # Or from source
 pip install git+https://github.com/emanueleielo/compact-middleware.git
@@ -103,8 +108,17 @@ agent = create_deep_agent(
 )
 
 # That's it — compaction triggers automatically at ~85% context usage
-result = agent.invoke({"messages": [("human", "Refactor the auth module")]})
+result = agent.invoke(
+    {"messages": [("human", "Refactor the auth module")]},
+    {"configurable": {"thread_id": "user-42"}},
+)
 ```
+
+> **Things to know**
+>
+> - `create_deep_agent` always adds DeepAgents' own `SummarizationMiddleware` *before* user middleware, so both compactors run. To make compact-middleware the only one, exclude DeepAgents' summarizer (recent DeepAgents versions: a harness profile with `excluded_middleware=["SummarizationMiddleware"]`) or build the agent with LangChain's `create_agent`.
+> - Compaction state (cutoff + summary) lives **in the middleware instance, in process memory**, keyed by `thread_id`. It does not survive a restart and is not shared between workers; a new process re-summarizes the conversation the first time it exceeds the trigger. Always pass a `thread_id`: without one every invocation shares a single slot, and state that does not match the current history is discarded.
+> - The transcript of compacted messages is written to `{history_path_prefix}/{thread_id}.md` on the backend (the id is sanitized). It contains the full conversation, so pick a backend location that is appropriate for that data.
 
 ### With `create_deep_agent` — full setup
 
@@ -189,6 +203,8 @@ config = CompactionConfig(
 )
 ```
 
+The gap is measured from the timestamp the middleware records on each model response (`response_metadata["timestamp"]`). Results cleared once stay cleared on later turns.
+
 ### Argument truncation
 
 ```python
@@ -201,6 +217,8 @@ config = CompactionConfig(
 )
 ```
 
+Argument truncation is enabled by the zero-config defaults. In a config you build yourself it is **off** until you set `truncate_args.trigger`.
+
 ### Message collapsing
 
 ```python
@@ -208,10 +226,13 @@ config = CompactionConfig(
     collapse=CollapseConfig(
         enabled=True,
         min_group_size=3,                   # need 3+ consecutive reads to collapse (default: 2)
+        keep_recent=20,                     # never collapse within the last 20 messages (default)
         collapse_tools={"read_file", "grep", "glob", "web_search"},
     ),
 )
 ```
+
+Collapsing replaces all but the last result of a group with a badge, so the content of the collapsed reads is no longer visible to the model (it is still in the transcript). `keep_recent` protects the current working set.
 
 ### Post-compaction restoration
 
@@ -227,6 +248,8 @@ config = CompactionConfig(
 )
 ```
 
+Files are the most recent `read_file` targets among the summarized messages, re-read through the backend. The plan is DeepAgents' todo list (`todos` state key, written by `write_todos`); `plan` / `_plan` / `_active_plan` keys are also recognised.
+
 ### Token budgets
 
 ```python
@@ -240,7 +263,7 @@ config = CompactionConfig(
 
 ### Trigger formats
 
-The `trigger` and `keep` parameters accept three formats:
+The `trigger` and `keep` parameters accept three formats (validated when the config is built). Leaving `trigger` unset (`None`) keeps the model-aware default, also in a custom config:
 
 ```python
 # Absolute token count
@@ -264,10 +287,10 @@ trigger=[("fraction", 0.85), ("messages", 100)]
 |---|:---:|:---:|
 | Summary prompt | Generic | 9-section structured |
 | Pre-summarization optimization | &mdash; | Collapse + Truncate + Microcompact |
-| Partial compaction (prefix/suffix) | &mdash; | Yes |
+| Partial compaction (prefix/suffix) | &mdash; | Prefix (automatic); suffix via `partial_compact_conversation(direction="from")` |
 | Post-compaction restoration | &mdash; | Files + Plans |
 | Circuit breaker | &mdash; | Configurable |
-| PTL error recovery | &mdash; | Head truncation + retry |
+| PTL error recovery | &mdash; | Reactive compaction on overflow; head truncation + retry for the summary call |
 | Token counting | Heuristic only | Hybrid (real API + heuristic) |
 | Argument truncation | `write_file`, `edit_file` | All tools |
 | Time-based clearing | &mdash; | Configurable gap threshold |
@@ -308,7 +331,7 @@ Messages: [Human] [AI] [Tool] [AI with usage={input:45000, output:1200}] [Human]
                                        (from API response)               (for these 2)
 ```
 
-It walks messages backwards, finds the last `AIMessage` with real API token usage (`response_metadata.usage`), and estimates only the messages after it. Falls back to pure heuristic when no API response is available.
+It walks messages backwards, finds the last `AIMessage` with real API token usage (the standard `usage_metadata` field, or provider-specific `response_metadata` usage), and estimates only the messages after it. Usage reported before the last compaction is ignored, since it describes the uncompacted context. Falls back to pure heuristic when no API response is available.
 
 Works with Anthropic, OpenAI, and any LangChain-compatible provider.
 
@@ -340,7 +363,7 @@ pip install -e ".[dev]"
 
 pytest -v              # run tests
 ruff check .           # lint
-mypy compact_middleware # typecheck
+mypy compact_middleware # typecheck (strict mode; not yet clean)
 ```
 
 ## License
