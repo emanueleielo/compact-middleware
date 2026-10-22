@@ -471,3 +471,14 @@ def test_context_overflow_triggers_reactive_compaction() -> None:
     assert "SUMMARY OF EARLIER WORK" in str(retry_view[0].content)
     assert _orphans(retry_view) == []
     assert mw._thread_states["t1"].event["strategy"] == "full"
+
+
+def test_thread_state_is_bounded() -> None:
+    mw = CompactionMiddleware(model=ScriptedModel(), backend=MemoryBackend(), max_tracked_threads=3)
+    for i in range(10):
+        mw._get_thread_state(f"t{i}")
+    assert list(mw._thread_states) == ["t7", "t8", "t9"]
+    # Using a thread refreshes it.
+    mw._get_thread_state("t7")
+    mw._get_thread_state("t10")
+    assert list(mw._thread_states) == ["t9", "t7", "t10"]

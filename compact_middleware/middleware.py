@@ -24,6 +24,7 @@ import re
 import threading
 import uuid
 import warnings
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -193,9 +194,12 @@ class CompactionMiddleware(AgentMiddleware):
         *,
         backend: BACKEND_TYPES,
         config: CompactionConfig | None = None,
+        max_tracked_threads: int = 10_000,
     ) -> None:
         if isinstance(model, str):
             model = _resolve_model(model)
+        if max_tracked_threads < 1:
+            raise ValueError("max_tracked_threads must be >= 1")
 
         self._model: BaseChatModel = model
         self._backend = backend
@@ -218,7 +222,11 @@ class CompactionMiddleware(AgentMiddleware):
         # Per-thread compaction state (keyed by thread_id).
         # Protected by a lock for safety across concurrent async tasks.
         self._lock = threading.Lock()
-        self._thread_states: dict[str, _ThreadCompactionState] = {}
+        # Least-recently-used threads are evicted beyond ``max_tracked_threads``
+        # so a long-running server does not keep every summary forever. An
+        # evicted thread is simply re-compacted when it next needs it.
+        self._thread_states: OrderedDict[str, _ThreadCompactionState] = OrderedDict()
+        self._max_tracked_threads = max_tracked_threads
 
         # Stable fallback ID when no thread_id is in the LangGraph config.
         # Generated once at init so every call within the same middleware
@@ -260,7 +268,14 @@ class CompactionMiddleware(AgentMiddleware):
                     )
                 ts = _ThreadCompactionState()
                 self._thread_states[thread_id] = ts
+            self._touch(thread_id)
             return ts
+
+    def _touch(self, thread_id: str) -> None:
+        """Mark ``thread_id`` as recently used and evict the oldest (lock held)."""
+        self._thread_states.move_to_end(thread_id)
+        while len(self._thread_states) > self._max_tracked_threads:
+            self._thread_states.popitem(last=False)
 
     @staticmethod
     def _message_fingerprint(msg: AnyMessage) -> str:
@@ -299,6 +314,7 @@ class CompactionMiddleware(AgentMiddleware):
             )
             ts.event = event
             ts.failures = 0  # reset on success
+            self._touch(thread_id)
 
     def _increment_failures(self, thread_id: str) -> None:
         with self._lock:
@@ -306,6 +322,7 @@ class CompactionMiddleware(AgentMiddleware):
                 thread_id, _ThreadCompactionState()
             )
             ts.failures += 1
+            self._touch(thread_id)
 
     # --- Backend resolution ---
 
