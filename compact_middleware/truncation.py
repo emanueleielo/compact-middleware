@@ -8,9 +8,9 @@ and per-message character budgets.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, cast
 
-from langchain_core.messages import AIMessage, AnyMessage, SystemMessage
+from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolCall
 from langchain_core.tools import BaseTool
 
 from compact_middleware.config import ContextSize, TruncateArgsConfig
@@ -184,19 +184,19 @@ def truncate_args(
 
     for i, msg in enumerate(messages):
         if i < cutoff and isinstance(msg, AIMessage) and msg.tool_calls:
-            truncated_calls = []
+            truncated_calls: list[ToolCall] = []
             msg_modified = False
 
             for tc in msg.tool_calls:
                 new_tc, was_modified = _truncate_tool_call(
-                    tc,
+                    dict(tc),
                     config.max_length,
                     config.truncation_text,
                     config.truncate_all_tools,
                 )
                 if was_modified:
                     msg_modified = True
-                truncated_calls.append(new_tc)
+                truncated_calls.append(cast("ToolCall", new_tc))
 
             if msg_modified:
                 new_msg = msg.model_copy()

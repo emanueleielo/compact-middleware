@@ -359,11 +359,11 @@ compact_middleware/
 ```bash
 git clone https://github.com/emanueleielo/compact-middleware
 cd compact-middleware
-pip install -e ".[dev]"
+pip install -e ".[dev,deepagents]"
 
 pytest -v              # run tests
 ruff check .           # lint
-mypy compact_middleware # typecheck (strict mode; not yet clean)
+mypy compact_middleware # typecheck (needs the deepagents extra)
 ```
 
 ## License

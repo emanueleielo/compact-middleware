@@ -99,6 +99,18 @@ def analyze_context(messages: list[AnyMessage]) -> dict[str, Any]:
 # Group detection
 # ---------------------------------------------------------------------------
 
+def _starts_collapsible_pair(messages: list[AnyMessage], i: int, collapse_tools: set[str]) -> bool:
+    """True if ``messages[i:i+2]`` is (single collapsible tool call, its result)."""
+    msg = messages[i]
+    return (
+        isinstance(msg, AIMessage)
+        and len(msg.tool_calls) == 1
+        and _is_collapsible_tool(msg.tool_calls[0].get("name", ""), collapse_tools)
+        and i + 1 < len(messages)
+        and isinstance(messages[i + 1], ToolMessage)
+    )
+
+
 def _find_collapsible_groups(
     messages: list[AnyMessage],
     collapse_tools: set[str],
@@ -123,28 +135,14 @@ def _find_collapsible_groups(
 
     while i < n - 1:
         # Look for start of a group: AIMessage with a single collapsible tool_call
-        if (
-            isinstance(messages[i], AIMessage)
-            and messages[i].tool_calls
-            and len(messages[i].tool_calls) == 1
-            and _is_collapsible_tool(messages[i].tool_calls[0].get("name", ""), collapse_tools)
-            and i + 1 < n
-            and isinstance(messages[i + 1], ToolMessage)
-        ):
+        if _starts_collapsible_pair(messages, i, collapse_tools):
             group_start = i
             group_count = 1
             j = i + 2
 
             # Extend the group
             while j < n - 1:
-                if (
-                    isinstance(messages[j], AIMessage)
-                    and messages[j].tool_calls
-                    and len(messages[j].tool_calls) == 1
-                    and _is_collapsible_tool(messages[j].tool_calls[0].get("name", ""), collapse_tools)
-                    and j + 1 < n
-                    and isinstance(messages[j + 1], ToolMessage)
-                ):
+                if _starts_collapsible_pair(messages, j, collapse_tools):
                     group_count += 1
                     j += 2
                 else:
@@ -186,8 +184,9 @@ def _build_collapse_badge(messages: list[AnyMessage], start: int, end: int) -> s
     """
     counts: Counter[str] = Counter()
     for k in range(start, end, 2):
-        if isinstance(messages[k], AIMessage) and messages[k].tool_calls:
-            name = messages[k].tool_calls[0].get("name", "unknown")
+        msg = messages[k]
+        if isinstance(msg, AIMessage) and msg.tool_calls:
+            name = msg.tool_calls[0].get("name", "unknown")
             if name in _READ_TOOLS:
                 counts["Read"] += 1
             elif name in _SEARCH_TOOLS:

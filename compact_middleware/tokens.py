@@ -343,7 +343,7 @@ def enforce_message_budget(
     Returns:
         New message list with budgets enforced.
     """
-    result = []
+    result: list[AnyMessage] = []
     # Track aggregate chars per logical user turn (consecutive ToolMessages)
     turn_chars = 0
     turn_start = -1
@@ -351,27 +351,28 @@ def enforce_message_budget(
     for msg in messages:
         if isinstance(msg, ToolMessage) and isinstance(msg.content, str):
             # Per-tool budget
-            truncated, was_truncated = enforce_tool_result_budget(
+            text, was_truncated = enforce_tool_result_budget(
                 msg.content, per_tool_chars=per_tool_chars,
             )
-            if was_truncated:
-                msg = msg.model_copy()
-                msg.content = truncated
 
             # Per-message aggregate budget
             if turn_start == -1:
                 turn_start = len(result)
                 turn_chars = 0
-            turn_chars += len(msg.content)
+            turn_chars += len(text)
 
             if turn_chars > per_message_chars:
                 overflow = turn_chars - per_message_chars
                 # Truncate this message's content to fit the budget
-                allowed = max(0, len(msg.content) - overflow)
-                if allowed < len(msg.content):
-                    msg = msg.model_copy() if not was_truncated else msg
-                    msg.content = msg.content[:allowed] + "\n\n... [aggregate budget exceeded] ..."
+                allowed = max(0, len(text) - overflow)
+                if allowed < len(text):
+                    text = text[:allowed] + "\n\n... [aggregate budget exceeded] ..."
+                    was_truncated = True
                     turn_chars = per_message_chars
+
+            if was_truncated:
+                msg = msg.model_copy()
+                msg.content = text
         else:
             # Reset turn tracking on non-ToolMessage
             turn_chars = 0

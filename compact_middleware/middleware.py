@@ -75,7 +75,9 @@ from compact_middleware.tokens import estimate_tokens, token_count_with_estimati
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from deepagents.backends.protocol import BACKEND_TYPES, BackendProtocol
+    from deepagents.backends.protocol import BackendProtocol
+
+    BACKEND_TYPES = BackendProtocol | Callable[[Any], BackendProtocol]
     from langchain.agents.middleware.types import ModelRequest, ModelResponse
     from langchain.chat_models import BaseChatModel
     from langchain_core.runnables.config import RunnableConfig
@@ -562,7 +564,8 @@ class CompactionMiddleware(AgentMiddleware):
         start = cutoff
         while start > 0 and isinstance(messages[start], ToolMessage):
             start -= 1
-        if start > 0 and isinstance(messages[start], AIMessage) and messages[start].tool_calls:
+        issuer = messages[start]
+        if start > 0 and isinstance(issuer, AIMessage) and issuer.tool_calls:
             return start
 
         end = cutoff
@@ -618,7 +621,7 @@ class CompactionMiddleware(AgentMiddleware):
         content = new_messages[0].content
         kwargs = new_messages[0].additional_kwargs
 
-        if restoration:
+        if restoration and isinstance(content, str):
             content = content + restoration
 
         if file_path and isinstance(content, str) and file_path not in content:
@@ -840,7 +843,7 @@ class CompactionMiddleware(AgentMiddleware):
             CompactionEvent(
                 cutoff_index=state_cutoff,
                 summary_message=(
-                    new_messages[0]
+                    cast("HumanMessage", new_messages[0])
                     if new_messages
                     else HumanMessage(content="[compaction failed]")
                 ),
@@ -939,7 +942,7 @@ class CompactionMiddleware(AgentMiddleware):
             CompactionEvent(
                 cutoff_index=state_cutoff,
                 summary_message=(
-                    new_messages[0]
+                    cast("HumanMessage", new_messages[0])
                     if new_messages
                     else HumanMessage(content="[compaction failed]")
                 ),
@@ -992,10 +995,10 @@ class CompactionToolMiddleware(AgentMiddleware):
 
         mw = self
 
-        def sync_compact(runtime: ToolRuntime) -> Command:
+        def sync_compact(runtime: ToolRuntime) -> Command[Any]:
             return mw._run_compact(runtime)
 
-        async def async_compact(runtime: ToolRuntime) -> Command:
+        async def async_compact(runtime: ToolRuntime) -> Command[Any]:
             return await mw._arun_compact(runtime)
 
         return StructuredTool.from_function(
@@ -1034,7 +1037,7 @@ class CompactionToolMiddleware(AgentMiddleware):
         return False
 
     @staticmethod
-    def _tool_message(tool_call_id: str, text: str) -> Command:
+    def _tool_message(tool_call_id: str, text: str) -> Command[Any]:
         return Command(
             update={
                 "messages": [
@@ -1043,7 +1046,7 @@ class CompactionToolMiddleware(AgentMiddleware):
             }
         )
 
-    def _run_compact(self, runtime: ToolRuntime) -> Command:
+    def _run_compact(self, runtime: ToolRuntime) -> Command[Any]:
         c = self._compaction
         tool_call_id = runtime.tool_call_id or ""
         thread_id = c._get_thread_id()
@@ -1102,7 +1105,7 @@ class CompactionToolMiddleware(AgentMiddleware):
             thread_id,
             CompactionEvent(
                 cutoff_index=state_cutoff,
-                summary_message=new_messages[0],
+                summary_message=cast("HumanMessage", new_messages[0]),
                 file_path=file_path,
                 strategy="full",
                 tokens_before=estimate_tokens(effective),
@@ -1116,7 +1119,7 @@ class CompactionToolMiddleware(AgentMiddleware):
             f"Conversation compacted. Summarized {len(to_summarize)} messages.",
         )
 
-    async def _arun_compact(self, runtime: ToolRuntime) -> Command:
+    async def _arun_compact(self, runtime: ToolRuntime) -> Command[Any]:
         c = self._compaction
         tool_call_id = runtime.tool_call_id or ""
         thread_id = c._get_thread_id()
@@ -1174,7 +1177,7 @@ class CompactionToolMiddleware(AgentMiddleware):
             thread_id,
             CompactionEvent(
                 cutoff_index=state_cutoff,
-                summary_message=new_messages[0],
+                summary_message=cast("HumanMessage", new_messages[0]),
                 file_path=file_path,
                 strategy="full",
                 tokens_before=estimate_tokens(effective),
