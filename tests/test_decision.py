@@ -182,3 +182,39 @@ def test_evaluate_budget_noop_for_small_results() -> None:
     result = evaluate(msgs, None, None, CompactionConfig(trigger=("tokens", 10**9)), None)
     assert not result.budget_enforced
     assert result.messages[2] is msgs[2]
+
+
+def test_lightweight_savings_count_against_real_usage() -> None:
+    """Clearing old results must be able to avoid an LLM compaction.
+
+    The real-usage anchor sits *after* the cleared results, so a plain
+    re-count would report the same total and still trigger compaction.
+    """
+    old_ts = (datetime.now(UTC) - timedelta(minutes=120)).isoformat()
+    msgs = [
+        HumanMessage(content="start"),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "read_file", "args": {}, "id": "tc1"},
+                {"name": "read_file", "args": {}, "id": "tc2"},
+            ],
+        ),
+        ToolMessage(content="x" * 40_000, tool_call_id="tc1"),
+        ToolMessage(content="small", tool_call_id="tc2"),
+        AIMessage(
+            content="done",
+            usage_metadata={"input_tokens": 12_000, "output_tokens": 100, "total_tokens": 12_100},
+            response_metadata={"timestamp": old_ts},
+        ),
+        HumanMessage(content="next"),
+    ]
+    config = CompactionConfig(
+        trigger=("tokens", 11_000),
+        microcompact=MicrocompactConfig(keep_recent=1, compactable_tools={"read_file"}),
+    )
+    result = evaluate(msgs, None, None, config, None)
+    assert result.microcompact_event is not None
+    assert result.tokens_before >= 12_100
+    assert result.tokens_after < 11_000
+    assert not result.needs_full_compaction and not result.needs_partial_compaction

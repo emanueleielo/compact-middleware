@@ -29,7 +29,11 @@ from compact_middleware.collapse import collapse_messages_with_index
 from compact_middleware.config import CompactionConfig, ContextSize
 from compact_middleware.microcompact import microcompact_messages
 from compact_middleware.state import CollapseEvent, MicrocompactEvent
-from compact_middleware.tokens import enforce_message_budget, token_count_with_estimation
+from compact_middleware.tokens import (
+    enforce_message_budget,
+    estimate_tokens,
+    token_count_with_estimation,
+)
 from compact_middleware.truncation import truncate_args
 
 logger = logging.getLogger(__name__)
@@ -262,11 +266,16 @@ def evaluate(
         current_level = CompactionLevel.MICROCOMPACT
         microcompact_event = mc_event
 
-    # Re-estimate after lightweight levels
-    counted_after = [system_message, *current_messages] if system_message is not None else list(current_messages)
-    tokens_after = token_count_with_estimation(
-        counted_after, usage_floor=_processed_floor(usage_floor, source_indices) + offset
-    )
+    # Re-estimate after lightweight levels. The real-usage anchor describes
+    # the context *as it was sent*, and the lightweight levels mostly edit
+    # messages older than that anchor, so re-anchoring would hide their
+    # savings and the free levels could never avoid an LLM compaction.
+    # Subtract the (heuristic) size reduction from the hybrid count instead.
+    if current_messages is messages:
+        tokens_after = tokens_before
+    else:
+        saved = estimate_tokens(list(messages)) - estimate_tokens(list(current_messages))
+        tokens_after = max(0, tokens_before - max(0, saved))
 
     # ------------------------------------------------------------------
     # LLM-based compaction — only when token threshold is exceeded
