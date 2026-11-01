@@ -482,3 +482,41 @@ def test_thread_state_is_bounded() -> None:
     mw._get_thread_state("t7")
     mw._get_thread_state("t10")
     assert list(mw._thread_states) == ["t9", "t7", "t10"]
+
+
+async def test_async_failed_summary_does_not_write_transcript() -> None:
+    script = [_exec_pair(i) for i in range(5)] + [AIMessage(content="done")]
+    backend = MemoryBackend()
+    summarizer = ScriptedModel(calls=[], script=[RuntimeError("boom"), RuntimeError("boom")])
+    agent_model = ScriptedModel(calls=[], script=script)
+    cfg = CompactionConfig(trigger=("messages", 8), keep=("messages", 4), max_consecutive_failures=2)
+    mw = CompactionMiddleware(model=summarizer, backend=backend, config=cfg)
+    agent = create_agent(model=agent_model, tools=[execute], middleware=[mw])
+    await agent.ainvoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "t1"}})
+
+    assert len(summarizer.calls) == 2
+    assert mw._thread_states["t1"].failures == 2
+    # Neither failed attempt may leave a transcript section behind.
+    assert backend.files == {}
+
+
+async def test_async_compact_tool_failure_does_not_write_transcript() -> None:
+    script = [_with_usage(_exec_pair(i), 20_000 * (i + 1)) for i in range(4)]
+    script.append(
+        _with_usage(
+            AIMessage(content="", tool_calls=[{"name": "compact_conversation", "args": {}, "id": "c1"}]),
+            100_000,
+        )
+    )
+    script.append(AIMessage(content="done"))
+    backend = MemoryBackend()
+    summarizer = ScriptedModel(calls=[], script=[RuntimeError("boom")])
+    agent_model = ScriptedModel(calls=[], script=script)
+    cfg = CompactionConfig(trigger=("tokens", 100_000), keep=("messages", 2), max_consecutive_failures=0)
+    mw = CompactionMiddleware(model=summarizer, backend=backend, config=cfg)
+    agent = create_agent(model=agent_model, tools=[execute], middleware=[mw, CompactionToolMiddleware(mw)])
+    result = await agent.ainvoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "t"}})
+
+    reply = [m for m in result["messages"] if isinstance(m, ToolMessage) and m.tool_call_id == "c1"][0]
+    assert "Compaction failed" in reply.content
+    assert backend.files == {}

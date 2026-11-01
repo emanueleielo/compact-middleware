@@ -296,7 +296,7 @@ trigger=[("fraction", 0.85), ("messages", 100)]
 | Time-based clearing | &mdash; | Configurable gap threshold |
 | Message collapsing | &mdash; | Consecutive read/search |
 | Custom summary instructions | &mdash; | Yes |
-| Async support | Yes | Yes (concurrent offload + summary) |
+| Async support | Yes | Yes |
 
 ---
 

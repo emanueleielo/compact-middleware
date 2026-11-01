@@ -16,7 +16,6 @@ the model.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import hashlib
 import logging
@@ -887,33 +886,23 @@ class CompactionMiddleware(AgentMiddleware):
 
         backend = self._get_backend(request.state, request.runtime)
 
-        # Offload + summarize concurrently
+        # Generate summary
         try:
             if decision.needs_partial_compaction:
-                file_path, (new_messages, _, _) = await asyncio.gather(
-                    self._aoffload_to_backend(
-                        backend, original_prefix, thread_id
-                    ),
-                    apartial_compact_conversation(
-                        messages,
-                        self._model,
-                        self._config,
-                        cutoff_index=cutoff,
-                        direction="up_to",
-                    ),
+                new_messages, _, _ = await apartial_compact_conversation(
+                    messages,
+                    self._model,
+                    self._config,
+                    cutoff_index=cutoff,
+                    direction="up_to",
                 )
                 strategy = "partial"
             else:
-                file_path, (new_messages, _, _) = await asyncio.gather(
-                    self._aoffload_to_backend(
-                        backend, original_prefix, thread_id
-                    ),
-                    acompact_conversation(
-                        messages,
-                        self._model,
-                        self._config,
-                        cutoff_index=cutoff,
-                    ),
+                new_messages, _, _ = await acompact_conversation(
+                    messages,
+                    self._model,
+                    self._config,
+                    cutoff_index=cutoff,
                 )
                 strategy = "full"
         except Exception:
@@ -921,6 +910,10 @@ class CompactionMiddleware(AgentMiddleware):
             self._increment_failures(thread_id)
             return await handler(request.override(messages=messages))
 
+        # Offload only once the summary exists (see the sync path): running
+        # both concurrently appended a transcript section for every failed
+        # attempt, so each retry duplicated it.
+        file_path = await self._aoffload_to_backend(backend, original_prefix, thread_id)
         if file_path is None:
             warnings.warn(
                 "Backend offload failed — older messages will not be recoverable.",
@@ -1147,13 +1140,11 @@ class CompactionToolMiddleware(AgentMiddleware):
             if callable(backend_obj):
                 backend_obj = backend_obj(runtime)
 
-            file_path, (new_messages, _, _) = await asyncio.gather(
-                c._aoffload_to_backend(
-                    backend_obj, to_summarize, thread_id
-                ),
-                acompact_conversation(
-                    effective, c._model, c._config, cutoff_index=cutoff
-                ),
+            new_messages, _, _ = await acompact_conversation(
+                effective, c._model, c._config, cutoff_index=cutoff
+            )
+            file_path = await c._aoffload_to_backend(
+                backend_obj, to_summarize, thread_id
             )
 
             restoration = await abuild_restoration_context(
