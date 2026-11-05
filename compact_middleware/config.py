@@ -189,10 +189,15 @@ class CompactionConfig:
 
     # --- Buffer constants (from Claude Code autoCompact.ts) ---
     autocompact_buffer_tokens: int = 13_000
-    """Buffer between effective context window and auto-compact threshold."""
+    """Buffer between effective context window and auto-compact threshold.
+
+    Only used by the model-aware default trigger (``trigger=None`` and a
+    model profile with ``max_input_tokens``): compaction then also fires at
+    ``max_input_tokens - max_output_tokens_for_summary - autocompact_buffer_tokens``.
+    """
 
     max_output_tokens_for_summary: int = 20_000
-    """Tokens reserved for compaction summary output."""
+    """Tokens reserved for compaction summary output (see ``autocompact_buffer_tokens``)."""
 
     # --- Circuit breaker ---
     max_consecutive_failures: int = 3
@@ -231,6 +236,10 @@ class CompactionConfig:
             for t in triggers:
                 validate_context_size("trigger", t, allow_zero=False)
         validate_context_size("keep", self.keep, allow_zero=True)
+        if self.autocompact_buffer_tokens < 0:
+            raise ValueError("autocompact_buffer_tokens must be >= 0")
+        if self.max_output_tokens_for_summary < 0:
+            raise ValueError("max_output_tokens_for_summary must be >= 0")
         if self.max_consecutive_failures < 0:
             raise ValueError("max_consecutive_failures must be >= 0")
         if self.ptl_max_retries < 0:

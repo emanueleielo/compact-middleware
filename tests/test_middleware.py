@@ -37,13 +37,39 @@ def test_custom_config_without_trigger_gets_model_aware_default() -> None:
     with_profile = CompactionMiddleware(
         model=ScriptedModel(profile={"max_input_tokens": 200_000}), backend=MemoryBackend(), config=cfg
     )
-    assert with_profile.config.trigger == ("fraction", 0.85)
+    # 200k - 20k reserved for the summary - 13k buffer
+    assert with_profile.config.trigger == [("fraction", 0.85), ("tokens", 167_000)]
     assert with_profile.config.microcompact.gap_threshold_minutes == 30
 
     without_profile = CompactionMiddleware(model=ScriptedModel(), backend=MemoryBackend(), config=cfg)
     assert without_profile.config.trigger == ("tokens", 170_000)
     # The caller's config object is not mutated.
     assert cfg.trigger is None
+
+
+def test_default_trigger_honours_summary_headroom_settings() -> None:
+    cfg = CompactionConfig(max_output_tokens_for_summary=50_000, autocompact_buffer_tokens=10_000)
+    mw = CompactionMiddleware(
+        model=ScriptedModel(profile={"max_input_tokens": 1_000_000}), backend=MemoryBackend(), config=cfg
+    )
+    assert mw.config.trigger == [("fraction", 0.85), ("tokens", 940_000)]
+
+    zero_config = CompactionMiddleware(
+        model=ScriptedModel(profile={"max_input_tokens": 200_000}), backend=MemoryBackend()
+    )
+    assert zero_config.config.trigger == [("fraction", 0.85), ("tokens", 167_000)]
+
+
+def test_default_trigger_on_window_smaller_than_headroom() -> None:
+    mw = CompactionMiddleware(model=ScriptedModel(profile={"max_input_tokens": 30_000}), backend=MemoryBackend())
+    assert mw.config.trigger == ("fraction", 0.85)
+
+
+def test_negative_headroom_settings_rejected() -> None:
+    with pytest.raises(ValueError):
+        CompactionConfig(autocompact_buffer_tokens=-1)
+    with pytest.raises(ValueError):
+        CompactionConfig(max_output_tokens_for_summary=-1)
 
 
 def test_explicit_trigger_is_kept() -> None:

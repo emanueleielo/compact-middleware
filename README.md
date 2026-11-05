@@ -263,7 +263,7 @@ config = CompactionConfig(
 
 ### Trigger formats
 
-The `trigger` and `keep` parameters accept three formats (validated when the config is built). Leaving `trigger` unset (`None`) keeps the model-aware default, also in a custom config:
+The `trigger` and `keep` parameters accept three formats (validated when the config is built). Leaving `trigger` unset (`None`) keeps the model-aware default, also in a custom config: `("fraction", 0.85)` when the model profile reports `max_input_tokens` (plus a `("tokens", max_input_tokens - max_output_tokens_for_summary - autocompact_buffer_tokens)` trigger, so the summary call always has room: 167k on a 200k window), `("tokens", 170_000)` otherwise.
 
 ```python
 # Absolute token count

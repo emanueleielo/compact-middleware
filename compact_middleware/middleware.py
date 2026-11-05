@@ -57,10 +57,11 @@ from compact_middleware.compaction import (
     compact_conversation,
     partial_compact_conversation,
 )
-from compact_middleware.config import CompactionConfig, compute_compaction_defaults
+from compact_middleware.config import CompactionConfig, ContextSize, compute_compaction_defaults
 from compact_middleware.decision import (
     CompactionLevel,
     DecisionResult,
+    compute_auto_compact_threshold,
     evaluate,
     get_max_input_tokens,
 )
@@ -205,20 +206,19 @@ class CompactionMiddleware(AgentMiddleware):
         self._model: BaseChatModel = model
         self._backend = backend
 
+        self._max_input_tokens = get_max_input_tokens(
+            getattr(model, "profile", None)
+        )
+
         if config is None:
             config = compute_compaction_defaults(model)
+            config = dataclasses.replace(config, trigger=self._default_trigger(model, config))
         elif config.trigger is None:
             # ``trigger=None`` means "model-aware default" (see CompactionConfig).
             # Without this, any custom config that only tweaks a sub-config
             # silently disabled automatic compaction altogether.
-            config = dataclasses.replace(
-                config, trigger=compute_compaction_defaults(model).trigger
-            )
+            config = dataclasses.replace(config, trigger=self._default_trigger(model, config))
         self._config = config
-
-        self._max_input_tokens = get_max_input_tokens(
-            getattr(model, "profile", None)
-        )
 
         # Per-thread compaction state (keyed by thread_id).
         # Protected by a lock for safety across concurrent async tasks.
@@ -233,6 +233,27 @@ class CompactionMiddleware(AgentMiddleware):
         # Generated once at init so every call within the same middleware
         # instance maps to the same compaction state.
         self._fallback_thread_id = f"session_{uuid.uuid4().hex[:8]}"
+
+    def _default_trigger(
+        self, model: BaseChatModel, config: CompactionConfig
+    ) -> ContextSize | list[ContextSize] | None:
+        """Model-aware default trigger, honouring the summary headroom.
+
+        Besides the fractional default, compaction also fires once fewer than
+        ``max_output_tokens_for_summary + autocompact_buffer_tokens`` tokens
+        of the context window are left (Claude Code's ``autoCompact.ts``
+        threshold), so the summary call itself still fits.
+        """
+        trigger = compute_compaction_defaults(model).trigger
+        if self._max_input_tokens is None or trigger is None:
+            return trigger
+        threshold = compute_auto_compact_threshold(self._max_input_tokens, config)
+        if threshold <= 0:
+            # Window smaller than the reserved headroom: the fraction alone
+            # is the only usable trigger.
+            return trigger
+        triggers = trigger if isinstance(trigger, list) else [trigger]
+        return [*triggers, ("tokens", threshold)]
 
     @property
     def config(self) -> CompactionConfig:
