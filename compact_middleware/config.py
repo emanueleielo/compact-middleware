@@ -7,7 +7,8 @@ constants from Claude Code's ``autoCompact.ts``, ``microCompact.ts``,
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -44,6 +45,18 @@ def validate_context_size(name: str, spec: object, *, allow_zero: bool) -> None:
         raise ValueError(f"{name} {kind} must be {'>= 0' if allow_zero else '> 0'}, got {value!r}")
 
 
+def _warn_unused_fields(config: object, names: tuple[str, ...]) -> None:
+    """Warn when a field that has no effect is set to a non-default value."""
+    for f in fields(config):  # type: ignore[arg-type]
+        if f.name in names and getattr(config, f.name) != f.default:
+            warnings.warn(
+                f"{type(config).__name__}.{f.name} has no effect and is deprecated; "
+                "it will be removed in a future release.",
+                FutureWarning,
+                stacklevel=4,
+            )
+
+
 @dataclass
 class TokenBudgetConfig:
     """Per-tool and per-message token budgets for result truncation."""
@@ -55,16 +68,22 @@ class TokenBudgetConfig:
     """Max aggregate characters per user message (Claude Code default: 200k)."""
 
     file_preview_chars: int = 5_000
-    """Characters kept when persisting a large result to disk."""
+    """Deprecated, has no effect: large results are truncated, not persisted to disk."""
 
     warning_token_threshold: int = 20_000
-    """Token count remaining that triggers a warning."""
+    """Deprecated, has no effect (the middleware has no warning UI)."""
 
     error_token_threshold: int = 20_000
-    """Token count remaining that triggers an error."""
+    """Deprecated, has no effect (the middleware has no warning UI)."""
 
     blocking_token_threshold: int = 3_000
-    """Token count remaining that blocks further input."""
+    """Deprecated, has no effect (the middleware never blocks input)."""
+
+    def __post_init__(self) -> None:
+        _warn_unused_fields(
+            self,
+            ("file_preview_chars", "warning_token_threshold", "error_token_threshold", "blocking_token_threshold"),
+        )
 
 
 @dataclass
@@ -137,13 +156,16 @@ class RestorationConfig:
     """Max characters per restored file."""
 
     skill_budget_chars: int = 25_000
-    """Reserved for skill restoration (not implemented yet; currently unused)."""
+    """Deprecated, has no effect: skills are not restored."""
 
     per_skill_chars: int = 5_000
-    """Reserved for skill restoration (not implemented yet; currently unused)."""
+    """Deprecated, has no effect: skills are not restored."""
 
     restore_plans: bool = True
     """Whether to restore active plan state after compaction."""
+
+    def __post_init__(self) -> None:
+        _warn_unused_fields(self, ("skill_budget_chars", "per_skill_chars"))
 
 
 @dataclass
