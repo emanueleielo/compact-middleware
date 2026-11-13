@@ -23,7 +23,7 @@ except ImportError:  # older langchain-core
         pass
 
 from compact_middleware.config import CompactionConfig
-from compact_middleware.decision import truncate_head_for_ptl_retry
+from compact_middleware.decision import strip_images, truncate_head_for_ptl_retry
 from compact_middleware.prompts import (
     format_compact_summary,
     get_compact_prompt,
@@ -49,7 +49,7 @@ def _build_summarization_messages(
     """Build the message list for the summarization LLM call.
 
     The prompt is injected as a SystemMessage, and the messages to summarize
-    follow as the conversation history.
+    follow as the conversation history (with images replaced by a marker).
 
     Args:
         messages_to_summarize: Messages that need to be summarized.
@@ -61,7 +61,7 @@ def _build_summarization_messages(
     return [
         SystemMessage(content=prompt),
         HumanMessage(content="Please summarize the following conversation:"),
-        *messages_to_summarize,
+        *strip_images(messages_to_summarize),
         HumanMessage(content="Now provide your summary following the structure above."),
     ]
 

@@ -146,11 +146,14 @@ def test_strip_images() -> None:
         HumanMessage(content="plain text"),
     ]
     result = strip_images(msgs)
-    # First message should have image removed
-    assert len(result[0].content) == 1
-    assert result[0].content[0]["type"] == "text"
-    # Second message unchanged
-    assert result[1].content == "plain text"
+    # The image is replaced by a marker, the text is kept.
+    assert result[0].content == [
+        {"type": "text", "text": "Look at this:"},
+        {"type": "text", "text": "[image]"},
+    ]
+    # The input is not mutated, plain messages pass through.
+    assert msgs[0].content[1]["type"] == "image"
+    assert result[1] is msgs[1]
 
 
 def test_evaluate_enforces_tool_result_budget() -> None:

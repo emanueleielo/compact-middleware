@@ -70,3 +70,21 @@ async def test_async_prompt_too_long_retry() -> None:
     )
     assert "SUMMARY OF EARLIER WORK" in summary
     assert len(model.calls) == 2
+
+
+def test_images_are_not_sent_to_the_summarizer() -> None:
+    model = ScriptedModel(calls=[], script=[])
+    image = {"type": "image", "base64": "QUJD", "mime_type": "image/png"}
+    msgs = [
+        HumanMessage(content=[{"type": "text", "text": "what is in this screenshot?"}, image]),
+        AIMessage(content="a login form"),
+        HumanMessage(content="next"),
+    ]
+    compact_conversation(msgs, model, CompactionConfig(), cutoff_index=2)
+
+    sent = model.calls[0]
+    assert "QUJD" not in str([m.content for m in sent])
+    assert "[image]" in str(sent[2].content)
+    assert "what is in this screenshot?" in str(sent[2].content)
+    # The caller's history keeps the image.
+    assert msgs[0].content[1] == image

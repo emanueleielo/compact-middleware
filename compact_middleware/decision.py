@@ -12,7 +12,7 @@ that bring token usage below the threshold. Includes:
 
 - Circuit breaker: stops auto-compaction after N consecutive failures
 - PTL error recovery: retries with head truncation on prompt-too-long
-- Image stripping: removes images when media errors occur
+- Image stripping: replaces images with a marker in the summarizer input
 """
 
 from __future__ import annotations
@@ -373,27 +373,36 @@ def truncate_head_for_ptl_retry(
     return messages[cut_count:]
 
 
-def strip_images(messages: list[AnyMessage]) -> list[AnyMessage]:
-    """Remove image content blocks from messages.
+_IMAGE_BLOCK_TYPES = ("image", "image_url")
+_IMAGE_PLACEHOLDER = "[image]"
 
-    Used as a recovery strategy when the API returns media-related errors.
+
+def strip_images(messages: list[AnyMessage]) -> list[AnyMessage]:
+    """Replace image content blocks with an ``[image]`` text marker.
+
+    Applied to the summarizer input (as Claude Code's ``compact.ts`` does):
+    images cost many tokens, can push the summary request over the limit and
+    cannot be summarized usefully anyway; the marker keeps the fact that an
+    image was shared. Original messages are not mutated.
 
     Args:
         messages: Messages to process.
 
     Returns:
-        New message list with image blocks removed.
+        New message list with image blocks replaced.
     """
     result: list[AnyMessage] = []
     for msg in messages:
         content = msg.content
-        if isinstance(content, list):
-            filtered = [
-                block for block in content
-                if not (isinstance(block, dict) and block.get("type") in ("image", "image_url"))
+        if isinstance(content, list) and any(
+            isinstance(block, dict) and block.get("type") in _IMAGE_BLOCK_TYPES for block in content
+        ):
+            msg = msg.model_copy()
+            msg.content = [
+                {"type": "text", "text": _IMAGE_PLACEHOLDER}
+                if isinstance(block, dict) and block.get("type") in _IMAGE_BLOCK_TYPES
+                else block
+                for block in content
             ]
-            if len(filtered) != len(content):
-                msg = msg.model_copy()
-                msg.content = filtered if filtered else "[ images removed ]"
         result.append(msg)
     return result
