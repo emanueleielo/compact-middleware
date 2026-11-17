@@ -1,19 +1,16 @@
-"""Message collapsing — read/search grouping and duplicate detection.
+"""Message collapsing — read/search grouping.
 
-Ports Claude Code's ``collapseReadSearch.ts`` and ``contextAnalysis.ts``.
+Ports Claude Code's ``collapseReadSearch.ts``.
 
 When consecutive tool calls are all reads or searches, they can be collapsed
 into a single summary message (e.g., "Searched 3 files, Read 5 files") to
 reduce token usage without losing semantic information.
-
-Also detects duplicate file reads so the model can avoid re-reading.
 """
 
 from __future__ import annotations
 
 import logging
 from collections import Counter
-from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
@@ -35,64 +32,6 @@ _COLLAPSE_TOOLS = _READ_TOOLS | _SEARCH_TOOLS
 def _is_collapsible_tool(tool_name: str, collapse_tools: set[str]) -> bool:
     """Check if a tool is eligible for collapsing."""
     return tool_name in collapse_tools
-
-
-# ---------------------------------------------------------------------------
-# Context analysis (duplicate detection)
-# ---------------------------------------------------------------------------
-
-def analyze_context(messages: list[AnyMessage]) -> dict[str, Any]:
-    """Analyze message context for duplicate reads and search patterns.
-
-    Scans through all messages and detects:
-    - Files that were read multiple times
-    - Search queries that were run multiple times
-    - Tool call patterns
-
-    Args:
-        messages: Full message history to analyze.
-
-    Returns:
-        Dictionary with analysis results:
-        - ``duplicate_reads``: dict of file_path -> count (only where count > 1)
-        - ``duplicate_searches``: dict of query -> count (only where count > 1)
-        - ``tool_call_counts``: Counter of tool_name -> total invocations
-        - ``total_tool_calls``: total number of tool calls
-    """
-    read_files: Counter[str] = Counter()
-    search_queries: Counter[str] = Counter()
-    tool_counts: Counter[str] = Counter()
-
-    for msg in messages:
-        if not isinstance(msg, AIMessage) or not msg.tool_calls:
-            continue
-
-        for tc in msg.tool_calls:
-            name = tc.get("name", "")
-            args = tc.get("args", {})
-            tool_counts[name] += 1
-
-            if name == "read_file":
-                path = args.get("file_path", args.get("path", ""))
-                if path:
-                    read_files[path] += 1
-
-            elif name in ("grep", "glob"):
-                pattern = args.get("pattern", "")
-                if pattern:
-                    search_queries[f"{name}:{pattern}"] += 1
-
-            elif name == "web_search":
-                query = args.get("query", "")
-                if query:
-                    search_queries[f"web_search:{query}"] += 1
-
-    return {
-        "duplicate_reads": {k: v for k, v in read_files.items() if v > 1},
-        "duplicate_searches": {k: v for k, v in search_queries.items() if v > 1},
-        "tool_call_counts": dict(tool_counts),
-        "total_tool_calls": sum(tool_counts.values()),
-    }
 
 
 # ---------------------------------------------------------------------------
