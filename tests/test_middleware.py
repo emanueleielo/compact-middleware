@@ -536,7 +536,7 @@ async def test_async_compact_tool_failure_does_not_write_transcript() -> None:
     )
     script.append(AIMessage(content="done"))
     backend = MemoryBackend()
-    summarizer = ScriptedModel(calls=[], script=[RuntimeError("boom")])
+    summarizer = ScriptedModel(calls=[], script=[RuntimeError("boom: key sk-secret")])
     agent_model = ScriptedModel(calls=[], script=script)
     cfg = CompactionConfig(trigger=("tokens", 100_000), keep=("messages", 2), max_consecutive_failures=0)
     mw = CompactionMiddleware(model=summarizer, backend=backend, config=cfg)
@@ -544,5 +544,29 @@ async def test_async_compact_tool_failure_does_not_write_transcript() -> None:
     result = await agent.ainvoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "t"}})
 
     reply = [m for m in result["messages"] if isinstance(m, ToolMessage) and m.tool_call_id == "c1"][0]
-    assert "Compaction failed" in reply.content
+    assert "Compaction failed (RuntimeError)" in reply.content
+    # Raw provider error text is not shown to the model.
+    assert "sk-secret" not in reply.content
     assert backend.files == {}
+
+
+def test_compact_tool_failure_reply_hides_error_text() -> None:
+    script = [_with_usage(_exec_pair(i), 20_000 * (i + 1)) for i in range(4)]
+    script.append(
+        _with_usage(
+            AIMessage(content="", tool_calls=[{"name": "compact_conversation", "args": {}, "id": "c1"}]),
+            100_000,
+        )
+    )
+    script.append(AIMessage(content="done"))
+    summarizer = ScriptedModel(calls=[], script=[RuntimeError("401 for key sk-secret")])
+    agent_model = ScriptedModel(calls=[], script=script)
+    cfg = CompactionConfig(trigger=("tokens", 100_000), keep=("messages", 2), max_consecutive_failures=0)
+    mw = CompactionMiddleware(model=summarizer, backend=MemoryBackend(), config=cfg)
+    agent = create_agent(model=agent_model, tools=[execute], middleware=[mw, CompactionToolMiddleware(mw)])
+    result = agent.invoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "t"}})
+
+    reply = [m for m in result["messages"] if isinstance(m, ToolMessage) and m.tool_call_id == "c1"][0]
+    assert "Compaction failed (RuntimeError)" in reply.content
+    assert "sk-secret" not in reply.content
+    assert mw._thread_states["t"].event is None

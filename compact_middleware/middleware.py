@@ -160,6 +160,15 @@ working context is no longer needed.
 """
 
 
+# The exception message is logged but not shown to the model: provider
+# errors can carry request details that should not end up in the
+# conversation (or be repeated to the user).
+_COMPACT_TOOL_FAILED = (
+    "Compaction failed ({error}); the conversation was left unchanged. "
+    "Continue with the task."
+)
+
+
 class CompactConversationSchema(BaseModel):
     """Input schema for the compact_conversation tool."""
 
@@ -1110,7 +1119,7 @@ class CompactionToolMiddleware(AgentMiddleware):
             logger.exception("compact_conversation tool failed")
             return self._tool_message(
                 tool_call_id,
-                f"Compaction failed: {type(exc).__name__}: {exc}",
+                _COMPACT_TOOL_FAILED.format(error=type(exc).__name__),
             )
 
         # Save on instance state
@@ -1181,7 +1190,7 @@ class CompactionToolMiddleware(AgentMiddleware):
             logger.exception("compact_conversation tool failed")
             return self._tool_message(
                 tool_call_id,
-                f"Compaction failed: {type(exc).__name__}: {exc}",
+                _COMPACT_TOOL_FAILED.format(error=type(exc).__name__),
             )
 
         state_cutoff = c._compute_state_cutoff(ts.event, cutoff)
