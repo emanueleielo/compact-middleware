@@ -570,3 +570,28 @@ def test_compact_tool_failure_reply_hides_error_text() -> None:
     assert "Compaction failed (RuntimeError)" in reply.content
     assert "sk-secret" not in reply.content
     assert mw._thread_states["t"].event is None
+
+
+@pytest.mark.parametrize("keep", [("messages", 0), ("tokens", 1)])
+def test_compact_tool_keeps_its_own_tool_call(keep: tuple) -> None:
+    script = [_with_usage(_exec_pair(i), 20_000 * (i + 1)) for i in range(4)]
+    script.append(
+        _with_usage(
+            AIMessage(content="", tool_calls=[{"name": "compact_conversation", "args": {}, "id": "c1"}]),
+            100_000,
+        )
+    )
+    script.append(AIMessage(content="done"))
+    summarizer = ScriptedModel(calls=[], script=[])
+    agent_model = ScriptedModel(calls=[], script=script)
+    cfg = CompactionConfig(trigger=("tokens", 100_000), keep=keep)
+    mw = CompactionMiddleware(model=summarizer, backend=MemoryBackend(), config=cfg)
+    agent = create_agent(model=agent_model, tools=[execute], middleware=[mw, CompactionToolMiddleware(mw)])
+    agent.invoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "t"}})
+
+    assert len(summarizer.calls) == 1
+    # The summarizer gets no dangling call, the model no orphaned result.
+    assert "c1" not in _tool_ids(summarizer.calls[0])
+    last_call = [m for m in agent_model.calls[-1] if not isinstance(m, SystemMessage)]
+    assert "SUMMARY OF EARLIER WORK" in str(last_call[0].content)
+    assert _orphans(last_call) == []

@@ -1059,6 +1059,21 @@ class CompactionToolMiddleware(AgentMiddleware):
                 return True
         return False
 
+    def _tool_cutoff(self, effective: list[AnyMessage]) -> int:
+        """Cutoff for the tool, never past the message that called the tool.
+
+        While the tool runs, the history ends with the ``AIMessage`` that
+        issued the ``compact_conversation`` call, and the tool's own result
+        is appended after compaction. Summarizing that ``AIMessage`` (e.g.
+        with ``keep=("messages", 0)`` or a small token ``keep``) left the
+        tool result orphaned in the next model call and sent the summarizer
+        a tool call without results; both are rejected by the APIs.
+        """
+        cutoff = self._compaction._determine_cutoff_index(effective)
+        if effective and isinstance(effective[-1], AIMessage) and effective[-1].tool_calls:
+            cutoff = min(cutoff, len(effective) - 1)
+        return cutoff
+
     @staticmethod
     def _tool_message(tool_call_id: str, text: str) -> Command[Any]:
         return Command(
@@ -1083,7 +1098,7 @@ class CompactionToolMiddleware(AgentMiddleware):
                 "Nothing to compact yet — conversation is within the token budget.",
             )
 
-        cutoff = c._determine_cutoff_index(effective)
+        cutoff = self._tool_cutoff(effective)
         if cutoff == 0:
             return self._tool_message(
                 tool_call_id,
@@ -1156,7 +1171,7 @@ class CompactionToolMiddleware(AgentMiddleware):
                 "Nothing to compact yet — conversation is within the token budget.",
             )
 
-        cutoff = c._determine_cutoff_index(effective)
+        cutoff = self._tool_cutoff(effective)
         if cutoff == 0:
             return self._tool_message(
                 tool_call_id,
