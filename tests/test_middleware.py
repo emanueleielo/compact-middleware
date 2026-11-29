@@ -595,3 +595,37 @@ def test_compact_tool_keeps_its_own_tool_call(keep: tuple) -> None:
     last_call = [m for m in agent_model.calls[-1] if not isinstance(m, SystemMessage)]
     assert "SUMMARY OF EARLIER WORK" in str(last_call[0].content)
     assert _orphans(last_call) == []
+
+
+def test_transcript_accumulates_each_message_once_across_compactions() -> None:
+    script = [_exec_pair(i) for i in range(10)] + [AIMessage(content="done")]
+    backend = MemoryBackend()
+    cfg = CompactionConfig(trigger=("messages", 8), keep=("messages", 3), collapse=CollapseConfig(enabled=False))
+    mw, _, summarizer, result = _run_agent(script, cfg, backend=backend)
+
+    assert len(summarizer.calls) >= 2
+    transcript = backend.files["/conversation_history/t1.md"]
+    assert transcript.count("## Compacted at") == len(summarizer.calls)
+    # The summary messages themselves are not written back to the transcript.
+    assert "SUMMARY OF EARLIER WORK" not in transcript
+    # Every summarized tool call appears exactly once, the kept ones not yet.
+    event = mw._thread_states["t1"].event
+    assert event is not None
+    summarized = _tool_ids(result["messages"][: event["cutoff_index"]])
+    kept = _tool_ids(result["messages"][event["cutoff_index"] :])
+    assert summarized
+    for call_id in summarized:
+        assert transcript.count(f"'id': '{call_id}'") == 1
+    for call_id in kept:
+        assert f"'id': '{call_id}'" not in transcript
+
+
+def test_successful_compaction_resets_the_failure_counter() -> None:
+    script = [_exec_pair(i) for i in range(6)] + [AIMessage(content="done")]
+    cfg = CompactionConfig(trigger=("messages", 8), keep=("messages", 3), max_consecutive_failures=3)
+    mw, _, summarizer, _ = _run_agent(script, cfg, summarizer_script=[RuntimeError("boom")])
+
+    assert len(summarizer.calls) >= 2
+    state = mw._thread_states["t1"]
+    assert state.failures == 0
+    assert state.event is not None
