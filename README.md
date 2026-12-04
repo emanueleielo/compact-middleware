@@ -261,6 +261,12 @@ config = CompactionConfig(
 )
 ```
 
+Oversized results are cut (head and tail kept) in the model's view; the full result stays in the state and the transcript. `file_preview_chars`, `warning_token_threshold`, `error_token_threshold` and `blocking_token_threshold` (and `RestorationConfig.skill_budget_chars` / `per_skill_chars`) have no effect, are deprecated and emit a `FutureWarning` when changed.
+
+### Summary headroom
+
+With the model-aware default trigger, `max_output_tokens_for_summary` (default 20k) and `autocompact_buffer_tokens` (default 13k) are kept free so the summary request itself fits in the context window. Images in the summarized messages are replaced with an `[image]` marker before they are sent to the summarizer.
+
 ### Trigger formats
 
 The `trigger` and `keep` parameters accept three formats (validated when the config is built). Leaving `trigger` unset (`None`) keeps the model-aware default, also in a custom config: `("fraction", 0.85)` when the model profile reports `max_input_tokens` (plus a `("tokens", max_input_tokens - max_output_tokens_for_summary - autocompact_buffer_tokens)` trigger, so the summary call always has room: 167k on a 200k window), `("tokens", 170_000)` otherwise.
